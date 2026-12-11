@@ -1,0 +1,460 @@
+{
+  "name": "HRMS - Payroll 6 - HRMS AI Payroll Assistant",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "payroll/ai",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "581d49fc-655c-46cc-9315-2f1225e1df37",
+      "name": "Webhook - Payroll AI Assistant",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        176,
+        400
+      ],
+      "webhookId": "payroll-ai-assistant"
+    },
+    {
+      "parameters": {
+        "jsCode": "const raw = $input.first().json.body ?? $input.first().json ?? {};\nconst message = String(raw.message ?? raw.prompt ?? raw.query ?? '').trim();\nconst text = message.toLowerCase();\n\nlet action = raw.action ? String(raw.action).toLowerCase() : null;\nconst params = { ...(raw.params ?? {}) };\n\nconst yearMatch = message.match(/\\b(20\\d{2})\\b/);\nparams.pay_year = Number(params.pay_year ?? (yearMatch ? yearMatch[1] : 2026));\n\nconst months = {\n  january: 1, jan: 1, february: 2, feb: 2, march: 3, mar: 3,\n  april: 4, apr: 4, may: 5, june: 6, jun: 6,\n  july: 7, jul: 7, august: 8, aug: 8, september: 9, sep: 9, sept: 9,\n  october: 10, oct: 10, november: 11, nov: 11, december: 12, dec: 12\n};\nlet detectedMonth = null;\nfor (const [name, num] of Object.entries(months)) {\n  if (new RegExp(`\\\\b${name}\\\\b`, 'i').test(text)) {\n    detectedMonth = num;\n    break;\n  }\n}\nparams.pay_month = Number(params.pay_month ?? detectedMonth ?? 12);\n\nconst empMatch = text.match(/employee\\s*(?:id\\s*)?#?(\\d+)/i);\nif (!params.employee_id && empMatch) {\n  params.employee_id = Number(empMatch[1]);\n}\nparams.employee_id = params.employee_id ? Number(params.employee_id) : null;\n\nconst numMatches = [...message.matchAll(/\\b(\\d+(?:\\.\\d+)?)\\b/g)].map(m => Number(m[1]));\n\nif (!action) {\n  if (text.includes('payslip')) {\n    action = 'get_payslip';\n  } else if (text.includes('report')) {\n    action = 'monthly_payroll_report';\n  } else if (text.includes('bonus') || text.includes('allowance') || text.includes('deduct') || text.includes('adjust')) {\n    action = 'adjust_payroll';\n    const amt = numMatches.find(n => n !== params.employee_id && n !== params.pay_year) ?? numMatches[numMatches.length - 1] ?? 0;\n    if (params.bonus_delta === undefined && (text.includes('bonus') || text.includes('allowance'))) {\n      params.bonus_delta = text.includes('bonus') ? amt : 0;\n      params.extra_allowance_delta = text.includes('allowance') ? amt : 0;\n    }\n    if (params.other_deductions_delta === undefined && text.includes('deduct')) {\n      params.other_deductions_delta = amt;\n    }\n  } else if (text.includes('salary') && (text.includes('set') || text.includes('update') || text.includes('structure'))) {\n    action = 'upsert_salary_structure';\n    const salMatch = text.match(/(?:basic\\s*)?salary\\s*(?:of\\s*|is\\s*)?(\\d+(?:\\.\\d+)?)/i);\n    if (params.basic_salary === undefined) {\n      params.basic_salary = salMatch ? Number(salMatch[1]) : (numMatches[1] ?? 0);\n    }\n  } else if (text.includes('process') || text.includes('payroll') || text.includes('calculate')) {\n    action = 'process_payroll';\n  } else {\n    action = 'monthly_payroll_report';\n  }\n}\n\nparams.bonus_delta = Number(params.bonus_delta ?? params.bonus ?? 0);\nparams.extra_allowance_delta = Number(params.extra_allowance_delta ?? 0);\nparams.other_deductions_delta = Number(params.other_deductions_delta ?? params.other_deductions ?? 0);\nparams.basic_salary = Number(params.basic_salary ?? 0);\n\nreturn [{ json: { message, action, params } }];"
+      },
+      "id": "9b8fe02c-b8c1-4dea-8b57-24250496a1d1",
+      "name": "Parse Payroll AI Intent",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        416,
+        400
+      ]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 1
+                },
+                "conditions": [
+                  {
+                    "id": "pa-1",
+                    "leftValue": "={{ $json.action }}",
+                    "rightValue": "upsert_salary_structure",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "upsert_salary_structure"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 1
+                },
+                "conditions": [
+                  {
+                    "id": "pa-2",
+                    "leftValue": "={{ $json.action }}",
+                    "rightValue": "process_payroll",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "process_payroll"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 1
+                },
+                "conditions": [
+                  {
+                    "id": "pa-3",
+                    "leftValue": "={{ $json.action }}",
+                    "rightValue": "adjust_payroll",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "adjust_payroll"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 1
+                },
+                "conditions": [
+                  {
+                    "id": "pa-4",
+                    "leftValue": "={{ $json.action }}",
+                    "rightValue": "get_payslip",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "get_payslip"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 1
+                },
+                "conditions": [
+                  {
+                    "id": "pa-5",
+                    "leftValue": "={{ $json.action }}",
+                    "rightValue": "monthly_payroll_report",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "monthly_payroll_report"
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "extra"
+        }
+      },
+      "id": "95d6e7da-7728-4c7a-b535-a6fbe96b8b70",
+      "name": "Switch - Payroll AI Action",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3,
+      "position": [
+        656,
+        400
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO public.employee_salaries (\n    employee_id, basic_salary, house_rent_allowance, medical_allowance,\n    transport_allowance, other_allowances, provident_fund_deduction,\n    other_deductions, tax_rate_percent, effective_from, created_at, updated_at\n)\nVALUES (\n    $1::INT, COALESCE($2::NUMERIC(12,2), 0), COALESCE($3::NUMERIC(12,2), 0),\n    COALESCE($4::NUMERIC(12,2), 0), COALESCE($5::NUMERIC(12,2), 0), COALESCE($6::NUMERIC(12,2), 0),\n    COALESCE($7::NUMERIC(12,2), 0), COALESCE($8::NUMERIC(12,2), 0), COALESCE($9::NUMERIC(5,2), 0),\n    COALESCE($10::DATE, CURRENT_DATE), NOW(), NOW()\n)\nON CONFLICT (employee_id)\nDO UPDATE SET\n    basic_salary = EXCLUDED.basic_salary,\n    house_rent_allowance = EXCLUDED.house_rent_allowance,\n    medical_allowance = EXCLUDED.medical_allowance,\n    transport_allowance = EXCLUDED.transport_allowance,\n    other_allowances = EXCLUDED.other_allowances,\n    provident_fund_deduction = EXCLUDED.provident_fund_deduction,\n    other_deductions = EXCLUDED.other_deductions,\n    tax_rate_percent = EXCLUDED.tax_rate_percent,\n    effective_from = EXCLUDED.effective_from,\n    updated_at = NOW()\nRETURNING *;",
+        "options": {
+          "queryReplacement": "={{ [$json.params.employee_id, $json.params.basic_salary, $json.params.house_rent_allowance ?? 0, $json.params.medical_allowance ?? 0, $json.params.transport_allowance ?? 0, $json.params.other_allowances ?? 0, $json.params.provident_fund_deduction ?? 0, $json.params.other_deductions ?? 0, $json.params.tax_rate_percent ?? 0, $json.params.effective_from || null] }}"
+        }
+      },
+      "id": "0c2bb992-af0f-48ca-858a-94ee0773e9ca",
+      "name": "PG - AI Salary Structure",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        928,
+        32
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "rtJiJ04xQRKZlVCs",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH att_summary AS (\n    SELECT\n        al.employee_id,\n        COUNT(*) FILTER (WHERE al.status = 'absent')::INT AS absent_days,\n        COUNT(*) FILTER (WHERE al.status = 'half_day')::INT AS half_days\n    FROM public.attendance_logs al\n    WHERE EXTRACT(YEAR FROM al.attendance_date)::INT = $1::INT\n      AND EXTRACT(MONTH FROM al.attendance_date)::INT = $2::INT\n    GROUP BY al.employee_id\n),\ncalc AS (\n    SELECT\n        es.employee_id,\n        $1::INT AS pay_year,\n        $2::INT AS pay_month,\n        es.basic_salary,\n        (es.house_rent_allowance + es.medical_allowance + es.transport_allowance + es.other_allowances)::NUMERIC(12,2) AS total_allowances,\n        COALESCE(existing_pr.bonus, 0.00)::NUMERIC(12,2) AS bonus,\n        (es.basic_salary + es.house_rent_allowance + es.medical_allowance + es.transport_allowance + es.other_allowances + COALESCE(existing_pr.bonus, 0.00))::NUMERIC(12,2) AS gross_salary,\n        COALESCE(att.absent_days, 0) AS absent_days,\n        0::INT AS unpaid_leave_days,\n        ROUND(((es.basic_salary / 30.0) * (COALESCE(att.absent_days, 0) + (COALESCE(att.half_days, 0) * 0.5)))::NUMERIC, 2) AS attendance_deduction,\n        (es.provident_fund_deduction + es.other_deductions)::NUMERIC(12,2) AS other_deductions,\n        es.tax_rate_percent\n    FROM public.employee_salaries es\n    LEFT JOIN att_summary att ON att.employee_id = es.employee_id\n    LEFT JOIN public.payroll_records existing_pr\n      ON existing_pr.employee_id = es.employee_id\n     AND existing_pr.pay_year = $1::INT\n     AND existing_pr.pay_month = $2::INT\n    WHERE ($3::INT IS NULL OR es.employee_id = $3::INT)\n),\ntaxed AS (\n    SELECT\n        c.*,\n        GREATEST(0::NUMERIC, c.gross_salary - c.attendance_deduction - c.other_deductions) AS taxable_income,\n        ROUND((GREATEST(0::NUMERIC, c.gross_salary - c.attendance_deduction - c.other_deductions) * (c.tax_rate_percent / 100.0))::NUMERIC, 2) AS tax_amount\n    FROM calc c\n)\nINSERT INTO public.payroll_records (\n    employee_id, pay_year, pay_month, basic_salary, total_allowances, bonus,\n    gross_salary, absent_days, unpaid_leave_days, attendance_deduction,\n    other_deductions, tax_amount, net_salary, payment_status, created_at, updated_at\n)\nSELECT\n    t.employee_id,\n    t.pay_year,\n    t.pay_month,\n    t.basic_salary,\n    t.total_allowances,\n    t.bonus,\n    t.gross_salary,\n    t.absent_days,\n    t.unpaid_leave_days,\n    t.attendance_deduction,\n    t.other_deductions,\n    t.tax_amount,\n    ROUND((t.taxable_income - t.tax_amount)::NUMERIC, 2) AS net_salary,\n    'processed',\n    NOW(),\n    NOW()\nFROM taxed t\nON CONFLICT (employee_id, pay_year, pay_month)\nDO UPDATE SET\n    basic_salary = EXCLUDED.basic_salary,\n    total_allowances = EXCLUDED.total_allowances,\n    gross_salary = EXCLUDED.gross_salary,\n    absent_days = EXCLUDED.absent_days,\n    attendance_deduction = EXCLUDED.attendance_deduction,\n    other_deductions = EXCLUDED.other_deductions,\n    tax_amount = EXCLUDED.tax_amount,\n    net_salary = EXCLUDED.net_salary,\n    updated_at = NOW()\nRETURNING *;",
+        "options": {
+          "queryReplacement": "={{ [$json.params.pay_year, $json.params.pay_month, $json.params.employee_id] }}"
+        }
+      },
+      "id": "fe3d9f51-2c83-4cbc-b6b9-3f2b37b4bdd5",
+      "name": "PG - AI Process Payroll",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        928,
+        224
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "rtJiJ04xQRKZlVCs",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH updated AS (\n    UPDATE public.payroll_records pr\n    SET\n        total_allowances = GREATEST(0::NUMERIC, (pr.total_allowances + COALESCE($5::NUMERIC(12,2), 0)))::NUMERIC(12,2),\n        bonus = GREATEST(0::NUMERIC, (pr.bonus + COALESCE($4::NUMERIC(12,2), 0)))::NUMERIC(12,2),\n        other_deductions = GREATEST(0::NUMERIC, (pr.other_deductions + COALESCE($6::NUMERIC(12,2), 0)))::NUMERIC(12,2),\n        gross_salary = (\n            pr.basic_salary\n            + GREATEST(0::NUMERIC, (pr.total_allowances + COALESCE($5::NUMERIC(12,2), 0)))\n            + GREATEST(0::NUMERIC, (pr.bonus + COALESCE($4::NUMERIC(12,2), 0)))\n        )::NUMERIC(12,2),\n        tax_amount = ROUND((\n            GREATEST(\n                0::NUMERIC,\n                (\n                    pr.basic_salary\n                    + GREATEST(0::NUMERIC, (pr.total_allowances + COALESCE($5::NUMERIC(12,2), 0)))\n                    + GREATEST(0::NUMERIC, (pr.bonus + COALESCE($4::NUMERIC(12,2), 0)))\n                )\n                - pr.attendance_deduction\n                - GREATEST(0::NUMERIC, (pr.other_deductions + COALESCE($6::NUMERIC(12,2), 0)))\n            ) * (COALESCE((\n                SELECT es.tax_rate_percent\n                FROM public.employee_salaries es\n                WHERE es.employee_id = pr.employee_id\n                LIMIT 1\n            ), 0) / 100.0)\n        )::NUMERIC, 2),\n        updated_at = NOW()\n    WHERE pr.employee_id = $1::INT\n      AND pr.pay_year = $2::INT\n      AND pr.pay_month = $3::INT\n    RETURNING pr.*\n)\nUPDATE public.payroll_records pr\nSET net_salary = ROUND((\n    GREATEST(0::NUMERIC, u.gross_salary - u.attendance_deduction - u.other_deductions) - u.tax_amount\n)::NUMERIC, 2)\nFROM updated u\nWHERE pr.id = u.id\nRETURNING pr.*;",
+        "options": {
+          "queryReplacement": "={{ [$json.params.employee_id, $json.params.pay_year, $json.params.pay_month, $json.params.bonus_delta, $json.params.extra_allowance_delta, $json.params.other_deductions_delta] }}"
+        }
+      },
+      "id": "151235b9-a51e-4e62-a06f-39dc0174a786",
+      "name": "PG - AI Adjust Payroll",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        928,
+        416
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "rtJiJ04xQRKZlVCs",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT\n    pr.*,\n    COALESCE(es.house_rent_allowance, 0.00) AS house_rent_allowance,\n    COALESCE(es.medical_allowance, 0.00) AS medical_allowance,\n    COALESCE(es.transport_allowance, 0.00) AS transport_allowance,\n    COALESCE(es.provident_fund_deduction, 0.00) AS provident_fund_deduction,\n    COALESCE(es.tax_rate_percent, 0.00) AS tax_rate_percent,\n    (pr.attendance_deduction + pr.other_deductions + pr.tax_amount)::NUMERIC(12,2) AS total_deductions_and_tax\nFROM public.payroll_records pr\nLEFT JOIN public.employee_salaries es ON es.employee_id = pr.employee_id\nWHERE pr.employee_id = $1::INT\n  AND pr.pay_year = $2::INT\n  AND pr.pay_month = $3::INT;",
+        "options": {
+          "queryReplacement": "={{ [$json.params.employee_id, $json.params.pay_year, $json.params.pay_month] }}"
+        }
+      },
+      "id": "3d1cd7f9-1b10-4c0a-9397-74fb27ccc44e",
+      "name": "PG - AI Payslip",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        928,
+        608
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "rtJiJ04xQRKZlVCs",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT\n    pr.*,\n    (pr.attendance_deduction + pr.other_deductions)::NUMERIC(12,2) AS total_deductions,\n    SUM(pr.net_salary) OVER () AS monthly_total_net_payout,\n    SUM(pr.gross_salary) OVER () AS monthly_total_gross,\n    SUM(pr.tax_amount) OVER () AS monthly_total_tax,\n    COUNT(*) OVER () AS total_employees_processed\nFROM public.payroll_records pr\nWHERE pr.pay_year = $1::INT\n  AND pr.pay_month = $2::INT\nORDER BY pr.employee_id ASC;",
+        "options": {
+          "queryReplacement": "={{ [$json.params.pay_year, $json.params.pay_month] }}"
+        }
+      },
+      "id": "854317d5-ffbc-4b84-983d-11fa08770d88",
+      "name": "PG - AI Payroll Report",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        928,
+        816
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "rtJiJ04xQRKZlVCs",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const rawRows = $input.all().map((i) => i.json || {});\nconst rows = rawRows.filter((r) => {\n  const keys = Object.keys(r).filter((k) => r[k] !== undefined && r[k] !== null && r[k] !== '');\n  return keys.length > 0 && 'id' in r;\n});\nconst parsed = $('Parse Payroll AI Intent').first().json;\n\nreturn [{\n  json: {\n    success: rows.length > 0,\n    module: 'payroll',\n    action: parsed.action,\n    message: rows.length > 0\n      ? `HRMS AI Payroll Assistant completed '${parsed.action}' for ${parsed.params.pay_month}/${parsed.params.pay_year}.`\n      : `No payroll record found to adjust for employee ${parsed.params.employee_id} in ${parsed.params.pay_month}/${parsed.params.pay_year}.`,\n    data: rows\n  }\n}];"
+      },
+      "id": "9dcfbb16-fbb6-4948-b519-7501df77e8d6",
+      "name": "Format Payroll AI Response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1216,
+        400
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json }}",
+        "options": {}
+      },
+      "id": "55dd6576-9be7-40b7-9c4d-a7e118cbc257",
+      "name": "Respond - Payroll AI Assistant",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1456,
+        400
+      ]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Webhook - Payroll AI Assistant": {
+      "main": [
+        [
+          {
+            "node": "Parse Payroll AI Intent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Payroll AI Intent": {
+      "main": [
+        [
+          {
+            "node": "Switch - Payroll AI Action",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Switch - Payroll AI Action": {
+      "main": [
+        [
+          {
+            "node": "PG - AI Salary Structure",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "PG - AI Process Payroll",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "PG - AI Adjust Payroll",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "PG - AI Payslip",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "PG - AI Payroll Report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "PG - AI Salary Structure": {
+      "main": [
+        [
+          {
+            "node": "Format Payroll AI Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "PG - AI Process Payroll": {
+      "main": [
+        [
+          {
+            "node": "Format Payroll AI Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "PG - AI Adjust Payroll": {
+      "main": [
+        [
+          {
+            "node": "Format Payroll AI Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "PG - AI Payslip": {
+      "main": [
+        [
+          {
+            "node": "Format Payroll AI Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "PG - AI Payroll Report": {
+      "main": [
+        [
+          {
+            "node": "Format Payroll AI Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Payroll AI Response": {
+      "main": [
+        [
+          {
+            "node": "Respond - Payroll AI Assistant",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "bd0e3fe9-d457-43a9-92fa-4a97d70dd7d8",
+  "meta": {
+    "instanceId": "8c96b29a6e7449166c8d1153862378b454f1014a0058f480482c21737388b20f"
+  },
+  "nodeGroups": [],
+  "id": "ZGVDHFfbrr425XHP",
+  "tags": []
+}

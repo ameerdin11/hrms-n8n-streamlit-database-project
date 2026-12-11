@@ -1,0 +1,146 @@
+{
+  "name": "HRMS - Payroll 1 - Salary Structure Setup",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "payroll/salary-structure",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "7eb4df59-e3f2-4a1d-af0e-06719ea2ad36",
+      "name": "Webhook - Salary Structure",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "payroll-salary-structure"
+    },
+    {
+      "parameters": {
+        "jsCode": "const raw = $input.first().json.body ?? $input.first().json ?? {};\nconst employee_id = Number(raw.employee_id);\nconst basic_salary = Number(raw.basic_salary ?? 0);\nconst house_rent_allowance = Number(raw.house_rent_allowance ?? 0);\nconst medical_allowance = Number(raw.medical_allowance ?? 0);\nconst transport_allowance = Number(raw.transport_allowance ?? 0);\nconst other_allowances = Number(raw.other_allowances ?? 0);\nconst provident_fund_deduction = Number(raw.provident_fund_deduction ?? 0);\nconst other_deductions = Number(raw.other_deductions ?? 0);\nconst tax_rate_percent = Number(raw.tax_rate_percent ?? 0);\nconst effective_from = raw.effective_from || '2026-12-11';\n\nif (!employee_id || Number.isNaN(basic_salary) || basic_salary < 0) {\n  throw new Error('Valid employee_id and non-negative basic_salary are required.');\n}\n\nreturn [{\n  json: {\n    employee_id,\n    basic_salary,\n    house_rent_allowance,\n    medical_allowance,\n    transport_allowance,\n    other_allowances,\n    provident_fund_deduction,\n    other_deductions,\n    tax_rate_percent,\n    effective_from\n  }\n}];"
+      },
+      "id": "192e67c0-70f7-4142-81f9-88459df85167",
+      "name": "Validate Salary Input",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH emp_check AS (\n    SELECT id FROM public.employees WHERE id = $1::INT\n),\nupserted AS (\n    INSERT INTO public.employee_salaries (\n        employee_id,\n        basic_salary,\n        house_rent_allowance,\n        medical_allowance,\n        transport_allowance,\n        other_allowances,\n        provident_fund_deduction,\n        other_deductions,\n        tax_rate_percent,\n        effective_from,\n        created_at,\n        updated_at\n    )\n    SELECT\n        ec.id,\n        $2::NUMERIC(12,2),\n        $3::NUMERIC(12,2),\n        $4::NUMERIC(12,2),\n        $5::NUMERIC(12,2),\n        $6::NUMERIC(12,2),\n        $7::NUMERIC(12,2),\n        $8::NUMERIC(12,2),\n        $9::NUMERIC(5,2),\n        $10::DATE,\n        NOW(),\n        NOW()\n    FROM emp_check ec\n    ON CONFLICT (employee_id)\n    DO UPDATE SET\n        basic_salary = EXCLUDED.basic_salary,\n        house_rent_allowance = EXCLUDED.house_rent_allowance,\n        medical_allowance = EXCLUDED.medical_allowance,\n        transport_allowance = EXCLUDED.transport_allowance,\n        other_allowances = EXCLUDED.other_allowances,\n        provident_fund_deduction = EXCLUDED.provident_fund_deduction,\n        other_deductions = EXCLUDED.other_deductions,\n        tax_rate_percent = EXCLUDED.tax_rate_percent,\n        effective_from = EXCLUDED.effective_from,\n        updated_at = NOW()\n    RETURNING *\n)\nSELECT\n    ec.id AS found_employee_id,\n    u.*\nFROM (SELECT 1) dummy\nLEFT JOIN emp_check ec ON TRUE\nLEFT JOIN upserted u ON TRUE;",
+        "options": {
+          "queryReplacement": "={{ [$json.employee_id, $json.basic_salary, $json.house_rent_allowance, $json.medical_allowance, $json.transport_allowance, $json.other_allowances, $json.provident_fund_deduction, $json.other_deductions, $json.tax_rate_percent, $json.effective_from] }}"
+        }
+      },
+      "id": "ac47c7c4-5640-47a4-b60b-2bf9c5bfd5ce",
+      "name": "PG - Upsert Salary Structure",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        512,
+        0
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "rtJiJ04xQRKZlVCs",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const row = $input.first().json;\nconst req = $('Validate Salary Input').first().json;\nif (!row.found_employee_id) {\n  return [{\n    json: {\n      success: false,\n      message: `Employee ${req.employee_id} does not exist.`,\n      data: null\n    }\n  }];\n}\nconst { found_employee_id, ...salaryData } = row;\nreturn [{\n  json: {\n    success: true,\n    message: `Salary structure saved for employee ${req.employee_id}.`,\n    data: salaryData\n  }\n}];"
+      },
+      "id": "b3821f0d-9940-4101-8972-d72292097b3f",
+      "name": "Format Salary Response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        752,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json }}",
+        "options": {}
+      },
+      "id": "87537ee0-422e-4ead-9275-0ae998101e2a",
+      "name": "Respond - Salary Structure",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        992,
+        0
+      ]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Webhook - Salary Structure": {
+      "main": [
+        [
+          {
+            "node": "Validate Salary Input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Salary Input": {
+      "main": [
+        [
+          {
+            "node": "PG - Upsert Salary Structure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "PG - Upsert Salary Structure": {
+      "main": [
+        [
+          {
+            "node": "Format Salary Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Salary Response": {
+      "main": [
+        [
+          {
+            "node": "Respond - Salary Structure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "d1a081e5-c3ca-4349-9899-85eab7e437c1",
+  "meta": {
+    "instanceId": "8c96b29a6e7449166c8d1153862378b454f1014a0058f480482c21737388b20f"
+  },
+  "nodeGroups": [],
+  "id": "fFVLDEWiTeH6xh3N",
+  "tags": []
+}

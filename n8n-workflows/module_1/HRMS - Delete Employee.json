@@ -1,0 +1,122 @@
+{
+  "name": "HRMS - Delete Employee",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "DELETE",
+        "path": "employees/delete",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "e5002776-0863-425a-b8ac-c793f4d58d1a",
+      "name": "Delete Employee Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "hrms-delete-employee-webhook"
+    },
+    {
+      "parameters": {
+        "jsCode": "const input = $input.first().json;\nconst body = input.body ?? input;\n\nconst id = Number(body.id);\n\nif (!Number.isInteger(id) || id <= 0) {\n  throw new Error('A valid employee ID is required.');\n}\n\nreturn [{ json: { id } }];"
+      },
+      "id": "04f59616-8409-4f99-a01d-8a18c3c8d38d",
+      "name": "Validate Employee ID",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        224,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "DELETE FROM employees\nWHERE id = $1\nRETURNING\n    id,\n    first_name,\n    last_name,\n    email,\n    department,\n    designation,\n    salary,\n    joining_date;",
+        "options": {
+          "queryReplacement": "={{ [$json.id] }}"
+        }
+      },
+      "id": "62be207b-8779-4845-9c0d-d6b416e2f146",
+      "name": "Delete Employee",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        464,
+        0
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "rtJiJ04xQRKZlVCs",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $input.all().map(item => item.json) }}",
+        "options": {}
+      },
+      "id": "6b2c9c14-6726-4db9-a3ce-166f332d34a1",
+      "name": "Respond to Webhook",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        704,
+        0
+      ]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Delete Employee Webhook": {
+      "main": [
+        [
+          {
+            "node": "Validate Employee ID",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Employee ID": {
+      "main": [
+        [
+          {
+            "node": "Delete Employee",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Delete Employee": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "ed69d1fd-21dd-455e-830f-ca2b1ab9d7b2",
+  "meta": {
+    "instanceId": "8c96b29a6e7449166c8d1153862378b454f1014a0058f480482c21737388b20f"
+  },
+  "nodeGroups": [],
+  "id": "R6rpog9OFsDiGeEj",
+  "tags": []
+}

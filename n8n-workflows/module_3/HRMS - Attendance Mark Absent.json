@@ -1,0 +1,254 @@
+{
+  "name": "HRMS - Attendance Mark Absent",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "attendance/absent",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "f1059294-7034-4dd5-ad03-cab8f516d499",
+      "name": "Mark Absent Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        -928,
+        176
+      ],
+      "webhookId": "hrms-attendance-absent-webhook"
+    },
+    {
+      "parameters": {
+        "jsCode": "const input = $input.first().json;\nconst body = input.body ?? input;\n\nconst employee_id = Number(body.employee_id);\nif (!Number.isInteger(employee_id) || employee_id <= 0) {\n  return [{\n    json: {\n      valid: false,\n      message: \"A valid positive employee_id is required.\"\n    }\n  }];\n}\n\nconst dateRegex = /^\\d{4}-\\d{2}-\\d{2}$/;\nlet attendance_date;\nif (body.attendance_date !== undefined && body.attendance_date !== null && String(body.attendance_date).trim() !== \"\") {\n  const rawDate = String(body.attendance_date).trim();\n  if (!dateRegex.test(rawDate)) {\n    return [{\n      json: {\n        valid: false,\n        message: \"attendance_date must be in YYYY-MM-DD format.\"\n      }\n    }];\n  }\n  attendance_date = rawDate;\n} else {\n  attendance_date = new Date().toISOString().slice(0, 10);\n}\n\nconst allowedStatuses = new Set([\"absent\", \"half_day\", \"on_leave\"]);\nconst rawStatus = body.status !== undefined && body.status !== null && String(body.status).trim() !== \"\"\n  ? String(body.status).trim().toLowerCase()\n  : \"absent\";\n\nif (!allowedStatuses.has(rawStatus)) {\n  return [{\n    json: {\n      valid: false,\n      message: \"status must be one of: absent, half_day, on_leave.\"\n    }\n  }];\n}\n\nconst notes = body.notes !== undefined && body.notes !== null && String(body.notes).trim() !== \"\"\n  ? String(body.notes).trim()\n  : null;\n\nreturn [{\n  json: {\n    valid: true,\n    employee_id,\n    attendance_date,\n    status: rawStatus,\n    notes\n  }\n}];"
+      },
+      "id": "0845b5dd-951f-4fe8-8ab0-21b1b08fda52",
+      "name": "Validate Absent Request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -704,
+        176
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-absent-valid",
+              "leftValue": "={{ $json.valid }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "f1c1f917-9728-4906-833f-8ea5c08e361c",
+      "name": "Is Request Valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        -480,
+        176
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const err = $input.first().json;\nreturn [{\n  json: {\n    success: false,\n    message: err.message || \"Invalid absence request.\"\n  }\n}];"
+      },
+      "id": "341ea4aa-6339-4cfd-af9e-fb8865330c38",
+      "name": "Format Validation Error",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -256,
+        336
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH emp_check AS (\n    SELECT id\n    FROM employees\n    WHERE id = $1\n),\nexisting_log AS (\n    SELECT id, status\n    FROM attendance_logs\n    WHERE employee_id = $1\n      AND attendance_date = $2::DATE\n),\ninserted_log AS (\n    INSERT INTO attendance_logs (\n        employee_id,\n        attendance_date,\n        check_in_at,\n        check_out_at,\n        working_hours,\n        status,\n        late_minutes,\n        notes,\n        created_at,\n        updated_at\n    )\n    SELECT\n        ec.id,\n        $2::DATE,\n        NULL,\n        NULL,\n        0.00,\n        COALESCE(NULLIF(TRIM($3::TEXT), ''), 'absent')::VARCHAR(20),\n        0,\n        NULLIF(TRIM($4::TEXT), ''),\n        NOW(),\n        NOW()\n    FROM emp_check ec\n    LEFT JOIN existing_log el ON TRUE\n    WHERE el.id IS NULL\n    RETURNING\n        id,\n        employee_id,\n        attendance_date,\n        check_in_at,\n        check_out_at,\n        working_hours,\n        status,\n        late_minutes,\n        notes,\n        created_at,\n        updated_at\n)\nSELECT\n    ec.id AS found_employee_id,\n    el.id AS existing_id,\n    el.status AS existing_status,\n    il.id,\n    il.attendance_date,\n    il.check_in_at,\n    il.check_out_at,\n    il.working_hours,\n    il.status,\n    il.late_minutes,\n    il.notes,\n    il.created_at,\n    il.updated_at\nFROM emp_check ec\nLEFT JOIN existing_log el ON TRUE\nLEFT JOIN inserted_log il ON TRUE;",
+        "options": {
+          "queryReplacement": "={{ [$json.employee_id, $json.attendance_date, $json.status, $json.notes] }}"
+        }
+      },
+      "id": "3f869699-6cea-4c90-81ec-e6dd9a3ace74",
+      "name": "Record Absence Log",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        -256,
+        64
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "rtJiJ04xQRKZlVCs",
+          "name": "Postgres account"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const req = $('Validate Absent Request').first().json;\nconst row = $input.first().json;\n\nif (!row || row.found_employee_id === null || row.found_employee_id === undefined) {\n  return [{\n    json: {\n      success: false,\n      message: `Employee with ID ${req.employee_id} was not found.`\n    }\n  }];\n}\n\nif (row.existing_id !== null && row.existing_id !== undefined) {\n  return [{\n    json: {\n      success: false,\n      message: `Employee ${req.employee_id} already has an attendance log (${row.existing_status}) for ${req.attendance_date}.`\n    }\n  }];\n}\n\nreturn [{\n  json: {\n    success: true,\n    message: `Attendance marked as '${row.status}' for employee ${row.employee_id} on ${row.attendance_date}.`,\n    data: {\n      id: row.id,\n      employee_id: row.employee_id,\n      full_name: row.full_name,\n      attendance_date: row.attendance_date,\n      check_in_at: row.check_in_at,\n      check_out_at: row.check_out_at,\n      working_hours: Number(row.working_hours ?? 0),\n      status: row.status,\n      late_minutes: Number(row.late_minutes ?? 0),\n      notes: row.notes,\n      created_at: row.created_at,\n      updated_at: row.updated_at\n    }\n  }\n}];"
+      },
+      "id": "ea1b68f8-b380-411c-94c9-8dfdc33bdcb6",
+      "name": "Format Absent Result",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const error = $input.first().json;\nreturn [{\n  json: {\n    success: false,\n    message: \"Database error while recording absence log.\",\n    error: error.message || \"Database error\"\n  }\n}];"
+      },
+      "id": "ffe508c7-6e63-4e23-a061-65b25fcfc16c",
+      "name": "Format Database Error",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        0,
+        176
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $input.first().json }}",
+        "options": {}
+      },
+      "id": "4bfd163a-889f-44e0-ac98-4d15d3f74683",
+      "name": "Respond to Webhook",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        256,
+        176
+      ]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Mark Absent Webhook": {
+      "main": [
+        [
+          {
+            "node": "Validate Absent Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Absent Request": {
+      "main": [
+        [
+          {
+            "node": "Is Request Valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Request Valid?": {
+      "main": [
+        [
+          {
+            "node": "Record Absence Log",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Format Validation Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Validation Error": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Record Absence Log": {
+      "main": [
+        [
+          {
+            "node": "Format Absent Result",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Format Database Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Absent Result": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Database Error": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "3d58f73d-896e-4c65-86df-6d9fddbfa3b7",
+  "meta": {
+    "instanceId": "8c96b29a6e7449166c8d1153862378b454f1014a0058f480482c21737388b20f"
+  },
+  "nodeGroups": [],
+  "id": "gZrY9Ld1kk5BoJVz",
+  "tags": []
+}

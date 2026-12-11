@@ -1,0 +1,396 @@
+{
+  "name": "HRMS - Apply Leave",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "leaves/apply",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "2bf06c4d-3500-4193-9f64-0ebcfb8f5a70",
+      "name": "Apply Leave Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        -1568,
+        336
+      ],
+      "webhookId": "hrms-apply-leave-webhook"
+    },
+    {
+      "parameters": {
+        "jsCode": "const input = $input.first().json;\nconst body = input.body ?? input;\n\nconst employee_id = Number(body.employee_id);\nif (!Number.isInteger(employee_id) || employee_id <= 0) {\n  return [{\n    json: {\n      valid: false,\n      statusCode: 400,\n      message: \"A valid positive employee_id is required.\"\n    }\n  }];\n}\n\nconst leave_type = String(body.leave_type ?? \"\").trim().toLowerCase();\nif (![\"annual\", \"casual\"].includes(leave_type)) {\n  return [{\n    json: {\n      valid: false,\n      statusCode: 400,\n      message: \"leave_type must be either 'annual' or 'casual'.\"\n    }\n  }];\n}\n\nconst start_date = String(body.start_date ?? \"\").trim();\nconst end_date = String(body.end_date ?? \"\").trim();\nconst dateRegex = /^\\d{4}-\\d{2}-\\d{2}$/;\n\nif (!dateRegex.test(start_date) || !dateRegex.test(end_date)) {\n  return [{\n    json: {\n      valid: false,\n      statusCode: 400,\n      message: \"start_date and end_date are required in YYYY-MM-DD format.\"\n    }\n  }];\n}\n\nconst startObj = new Date(`${start_date}T00:00:00Z`);\nconst endObj = new Date(`${end_date}T00:00:00Z`);\n\nif (Number.isNaN(startObj.getTime()) || Number.isNaN(endObj.getTime())) {\n  return [{\n    json: {\n      valid: false,\n      statusCode: 400,\n      message: \"Invalid calendar date provided for start_date or end_date.\"\n    }\n  }];\n}\n\nif (endObj < startObj) {\n  return [{\n    json: {\n      valid: false,\n      statusCode: 400,\n      message: \"end_date cannot be earlier than start_date.\"\n    }\n  }];\n}\n\nconst msPerDay = 1000 * 60 * 60 * 24;\nconst total_days = Math.floor((endObj - startObj) / msPerDay) + 1;\nconst year = startObj.getUTCFullYear();\n\nconst reason = body.reason !== undefined && body.reason !== null\n  ? String(body.reason).trim()\n  : \"\";\n\nif (!reason) {\n  return [{\n    json: {\n      valid: false,\n      statusCode: 400,\n      message: \"Reason is required when applying for leave.\"\n    }\n  }];\n}\n\nreturn [{\n  json: {\n    valid: true,\n    employee_id,\n    leave_type,\n    start_date,\n    end_date,\n    total_days,\n    year,\n    reason\n  }\n}];"
+      },
+      "id": "4f066709-9f88-420b-ae0e-e6e16e8a266e",
+      "name": "Validate Leave Request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -1344,
+        336
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-valid-check",
+              "leftValue": "={{ $json.valid }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "0f7a872d-dfa3-43d0-b91a-6e3d8bdc0b51",
+      "name": "Is Request Valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        -1120,
+        336
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const err = $input.first().json;\nreturn [{\n  json: {\n    success: false,\n    message: err.message || \"Invalid leave application request.\"\n  }\n}];"
+      },
+      "id": "aab9633c-cd67-4d6c-9d04-57bdddf70320",
+      "name": "Format Validation Error",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -896,
+        496
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT\n    e.id AS employee_id,\n    e.first_name,\n    e.last_name,\n    lb.id AS balance_id,\n    lb.total_days AS allocated_days,\n    lb.used_days,\n    lb.remaining_days\nFROM employees e\nLEFT JOIN leave_balances lb\n    ON lb.employee_id = e.id\n   AND lb.leave_type = $2\n   AND lb.year = $3\nWHERE e.id = $1;",
+        "options": {
+          "queryReplacement": "={{ [$json.employee_id, $json.leave_type, $json.year] }}"
+        }
+      },
+      "id": "52714c15-c144-4218-839d-3032013d7aaf",
+      "name": "Verify Employee & Balance",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        -896,
+        224
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "rtJiJ04xQRKZlVCs",
+          "name": "Postgres account"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const req = $('Validate Leave Request').first().json;\nconst rows = $input.all().map(item => item.json).filter(r => r && r.employee_id !== undefined);\n\nif (rows.length === 0) {\n  return [{\n    json: {\n      can_apply: false,\n      message: `Employee with ID ${req.employee_id} does not exist.`\n    }\n  }];\n}\n\nconst record = rows[0];\n\nif (record.balance_id === null || record.balance_id === undefined) {\n  return [{\n    json: {\n      can_apply: false,\n      message: `No ${req.leave_type} leave balance record found for employee ${req.employee_id} in year ${req.year}.`\n    }\n  }];\n}\n\nconst remaining = Number(record.remaining_days ?? 0);\n\nif (remaining < req.total_days) {\n  return [{\n    json: {\n      can_apply: false,\n      message: `Insufficient ${req.leave_type} leave balance. Requested ${req.total_days} day(s), but only ${remaining} day(s) remaining.`\n    }\n  }];\n}\n\nreturn [{\n  json: {\n    can_apply: true,\n    employee_id: req.employee_id,\n    leave_type: req.leave_type,\n    start_date: req.start_date,\n    end_date: req.end_date,\n    total_days: req.total_days,\n    reason: req.reason,\n    remaining_days: remaining\n  }\n}];"
+      },
+      "id": "76c6e855-5618-4341-9824-db04319faa39",
+      "name": "Check Eligibility & Balance",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -672,
+        144
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-can-apply",
+              "leftValue": "={{ $json.can_apply }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "29fe30aa-5eda-43ef-9922-a68d2f102fb7",
+      "name": "Eligible to Apply?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        -448,
+        144
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO leave_requests (\n    employee_id,\n    leave_type,\n    start_date,\n    end_date,\n    total_days,\n    reason,\n    status\n)\nVALUES ($1, $2, $3::date, $4::date, $5, $6, 'pending')\nRETURNING\n    id,\n    employee_id,\n    leave_type,\n    start_date,\n    end_date,\n    total_days,\n    reason,\n    status,\n    created_at;",
+        "options": {
+          "queryReplacement": "={{ [$json.employee_id, $json.leave_type, $json.start_date, $json.end_date, $json.total_days, $json.reason] }}"
+        }
+      },
+      "id": "bf68baee-17ed-4127-8bde-6cf7e655ddfe",
+      "name": "Insert Leave Request",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        -224,
+        64
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "rtJiJ04xQRKZlVCs",
+          "name": "Postgres account"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const leave = $input.first().json;\n\nreturn [{\n  json: {\n    success: true,\n    message: `Leave request (ID: ${leave.id}) submitted for ${leave.total_days} ${leave.leave_type} day(s) and is pending approval.`,\n    data: leave\n  }\n}];"
+      },
+      "id": "63e842b4-ce21-4e9e-852b-f4728f670c69",
+      "name": "Format Apply Success",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const check = $input.first().json;\nreturn [{\n  json: {\n    success: false,\n    message: check.message || \"Leave request cannot be submitted.\"\n  }\n}];"
+      },
+      "id": "e9ec5f9d-32af-4897-b315-5701b88e6fcb",
+      "name": "Format Eligibility Error",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -224,
+        240
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const error = $input.first().json;\nreturn [{\n  json: {\n    success: false,\n    message: \"Database error while processing leave request.\",\n    error: error.message || \"Database error\"\n  }\n}];"
+      },
+      "id": "7530bbee-48c8-4b12-bb19-f235538627b1",
+      "name": "Format Database Error",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        0,
+        352
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $input.first().json }}",
+        "options": {}
+      },
+      "id": "54b7b946-1b0a-4610-be84-23687cdc6777",
+      "name": "Respond to Webhook",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        256,
+        288
+      ]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Apply Leave Webhook": {
+      "main": [
+        [
+          {
+            "node": "Validate Leave Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Leave Request": {
+      "main": [
+        [
+          {
+            "node": "Is Request Valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Request Valid?": {
+      "main": [
+        [
+          {
+            "node": "Verify Employee & Balance",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Format Validation Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Validation Error": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verify Employee & Balance": {
+      "main": [
+        [
+          {
+            "node": "Check Eligibility & Balance",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Format Database Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Eligibility & Balance": {
+      "main": [
+        [
+          {
+            "node": "Eligible to Apply?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Eligible to Apply?": {
+      "main": [
+        [
+          {
+            "node": "Insert Leave Request",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Format Eligibility Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Insert Leave Request": {
+      "main": [
+        [
+          {
+            "node": "Format Apply Success",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Format Database Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Apply Success": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Eligibility Error": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Database Error": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "444e98f7-19d3-4cb1-a287-9648a7fd8a7f",
+  "meta": {
+    "instanceId": "8c96b29a6e7449166c8d1153862378b454f1014a0058f480482c21737388b20f"
+  },
+  "nodeGroups": [],
+  "id": "IBAoPYqFxylWtaTn",
+  "tags": []
+}

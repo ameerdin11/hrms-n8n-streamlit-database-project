@@ -1,0 +1,253 @@
+{
+  "name": "HRMS - Get Leave History",
+  "nodes": [
+    {
+      "parameters": {
+        "path": "leaves/history",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "4988c44c-bee7-4845-9e04-2b81a42e374b",
+      "name": "Get Leave History Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        -928,
+        176
+      ],
+      "webhookId": "hrms-leave-history-webhook"
+    },
+    {
+      "parameters": {
+        "jsCode": "const input = $input.first().json;\nconst query = input.query ?? input.body ?? {};\n\nlet employee_id = null;\nif (query.employee_id !== undefined && query.employee_id !== null && String(query.employee_id).trim() !== \"\") {\n  const parsedEmp = Number(query.employee_id);\n  if (!Number.isInteger(parsedEmp) || parsedEmp <= 0) {\n    return [{\n      json: {\n        valid: false,\n        message: \"employee_id must be a positive integer.\"\n      }\n    }];\n  }\n  employee_id = parsedEmp;\n}\n\nlet status = null;\nif (query.status !== undefined && query.status !== null && String(query.status).trim() !== \"\") {\n  const normalizedStatus = String(query.status).trim().toLowerCase();\n  if (![\"pending\", \"approved\", \"rejected\"].includes(normalizedStatus)) {\n    return [{\n      json: {\n        valid: false,\n        message: \"status filter must be 'pending', 'approved', or 'rejected'.\"\n      }\n    }];\n  }\n  status = normalizedStatus;\n}\n\nlet leave_type = null;\nif (query.leave_type !== undefined && query.leave_type !== null && String(query.leave_type).trim() !== \"\") {\n  const normalizedType = String(query.leave_type).trim().toLowerCase();\n  if (![\"annual\", \"casual\"].includes(normalizedType)) {\n    return [{\n      json: {\n        valid: false,\n        message: \"leave_type filter must be 'annual' or 'casual'.\"\n      }\n    }];\n  }\n  leave_type = normalizedType;\n}\n\nreturn [{\n  json: {\n    valid: true,\n    employee_id,\n    status,\n    leave_type\n  }\n}];"
+      },
+      "id": "9fc74129-837e-4e8d-84a5-878795361298",
+      "name": "Parse History Filters",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -704,
+        176
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-hist-valid",
+              "leftValue": "={{ $json.valid }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "55286d0b-5712-43ed-b80a-c4899a95c1b2",
+      "name": "Is Filter Valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        -480,
+        176
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const err = $input.first().json;\nreturn [{\n  json: {\n    success: false,\n    message: err.message || \"Invalid leave history query parameters.\"\n  }\n}];"
+      },
+      "id": "33987a8d-542c-4bb2-a5c8-31cc63cc2a86",
+      "name": "Format Filter Error",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -256,
+        336
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT\n    lr.id,\n    lr.employee_id,\n    e.first_name,\n    e.last_name,\n    e.department,\n    lr.leave_type,\n    lr.start_date,\n    lr.end_date,\n    lr.total_days,\n    lr.reason,\n    lr.status,\n    lr.reviewed_by,\n    lr.reviewed_at,\n    lr.created_at\nFROM leave_requests lr\nJOIN employees e ON e.id = lr.employee_id\nWHERE ($1::int IS NULL OR lr.employee_id = $1::int)\n  AND ($2::varchar IS NULL OR lr.status = $2::varchar)\n  AND ($3::varchar IS NULL OR lr.leave_type = $3::varchar)\nORDER BY lr.created_at DESC, lr.id DESC;",
+        "options": {
+          "queryReplacement": "={{ [$json.employee_id, $json.status, $json.leave_type] }}"
+        }
+      },
+      "id": "b8968db7-81d6-4ad6-8466-d34ebc56086e",
+      "name": "Query Leave History",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        -256,
+        64
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "rtJiJ04xQRKZlVCs",
+          "name": "Postgres account"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const history = $input.all().map(item => item.json).filter(r => r && r.id !== undefined);\n\nreturn [{\n  json: {\n    success: true,\n    message: history.length > 0\n      ? `Retrieved ${history.length} leave request(s).`\n      : \"No leave requests found.\",\n    data: history\n  }\n}];"
+      },
+      "id": "39325b1a-7672-4f04-9448-71d548180f3c",
+      "name": "Format History Success",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const error = $input.first().json;\nreturn [{\n  json: {\n    success: false,\n    message: \"Unable to retrieve leave history.\",\n    error: error.message || \"Database error\"\n  }\n}];"
+      },
+      "id": "af8b0f04-d28e-4bce-9426-395e09f91034",
+      "name": "Format Database Error",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        0,
+        176
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $input.first().json }}",
+        "options": {}
+      },
+      "id": "f9e7ea34-ef2e-4ff4-b5f7-19322809d5fe",
+      "name": "Respond to Webhook",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        256,
+        176
+      ]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Get Leave History Webhook": {
+      "main": [
+        [
+          {
+            "node": "Parse History Filters",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse History Filters": {
+      "main": [
+        [
+          {
+            "node": "Is Filter Valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Filter Valid?": {
+      "main": [
+        [
+          {
+            "node": "Query Leave History",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Format Filter Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Filter Error": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Query Leave History": {
+      "main": [
+        [
+          {
+            "node": "Format History Success",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Format Database Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format History Success": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Database Error": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "a8d8ecc0-f598-4ced-a739-5504ebbd2870",
+  "meta": {
+    "instanceId": "8c96b29a6e7449166c8d1153862378b454f1014a0058f480482c21737388b20f"
+  },
+  "nodeGroups": [],
+  "id": "wTwSMzDQOHLruvqJ",
+  "tags": []
+}

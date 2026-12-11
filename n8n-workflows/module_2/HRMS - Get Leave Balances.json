@@ -1,0 +1,253 @@
+{
+  "name": "HRMS - Get Leave Balances",
+  "nodes": [
+    {
+      "parameters": {
+        "path": "leaves/balances",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "777d3f0d-fbb3-423c-8868-cd2c96da9020",
+      "name": "Get Leave Balances Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        -928,
+        176
+      ],
+      "webhookId": "hrms-leave-balances-webhook"
+    },
+    {
+      "parameters": {
+        "jsCode": "const input = $input.first().json;\nconst query = input.query ?? input.body ?? {};\n\nlet employee_id = null;\nif (query.employee_id !== undefined && query.employee_id !== null && String(query.employee_id).trim() !== \"\") {\n  const parsedEmp = Number(query.employee_id);\n  if (!Number.isInteger(parsedEmp) || parsedEmp <= 0) {\n    return [{\n      json: {\n        valid: false,\n        message: \"employee_id must be a positive integer.\"\n      }\n    }];\n  }\n  employee_id = parsedEmp;\n}\n\nlet year = new Date().getUTCFullYear();\nif (query.year !== undefined && query.year !== null && String(query.year).trim() !== \"\") {\n  const parsedYear = Number(query.year);\n  if (!Number.isInteger(parsedYear) || parsedYear < 2000 || parsedYear > 2100) {\n    return [{\n      json: {\n        valid: false,\n        message: \"year must be a valid 4-digit year.\"\n      }\n    }];\n  }\n  year = parsedYear;\n}\n\nlet leave_type = null;\nif (query.leave_type !== undefined && query.leave_type !== null && String(query.leave_type).trim() !== \"\") {\n  const normalizedType = String(query.leave_type).trim().toLowerCase();\n  if (![\"annual\", \"casual\"].includes(normalizedType)) {\n    return [{\n      json: {\n        valid: false,\n        message: \"leave_type filter must be 'annual' or 'casual'.\"\n      }\n    }];\n  }\n  leave_type = normalizedType;\n}\n\nreturn [{\n  json: {\n    valid: true,\n    employee_id,\n    year,\n    leave_type\n  }\n}];"
+      },
+      "id": "5d35a4f2-922d-41ee-876d-020f9e817162",
+      "name": "Parse Balance Filters",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -704,
+        176
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-bal-valid",
+              "leftValue": "={{ $json.valid }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "06046c39-a89a-4328-8e05-91d71de782e6",
+      "name": "Is Filter Valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        -480,
+        176
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const err = $input.first().json;\nreturn [{\n  json: {\n    success: false,\n    message: err.message || \"Invalid balance query parameters.\"\n  }\n}];"
+      },
+      "id": "86403b81-e739-426d-93db-263c2ca6ccd3",
+      "name": "Format Filter Error",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -256,
+        336
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT\n    lb.id,\n    lb.employee_id,\n    e.first_name,\n    e.last_name,\n    e.email,\n    e.department,\n    lb.leave_type,\n    lb.year,\n    lb.total_days,\n    lb.used_days,\n    lb.remaining_days\nFROM leave_balances lb\nJOIN employees e ON e.id = lb.employee_id\nWHERE ($1::int IS NULL OR lb.employee_id = $1::int)\n  AND lb.year = $2::int\n  AND ($3::varchar IS NULL OR lb.leave_type = $3::varchar)\nORDER BY lb.employee_id ASC, lb.leave_type ASC;",
+        "options": {
+          "queryReplacement": "={{ [$json.employee_id, $json.year, $json.leave_type] }}"
+        }
+      },
+      "id": "d1c0427d-db96-4e34-a518-99dd863d8e03",
+      "name": "Query Leave Balances",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        -256,
+        64
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "rtJiJ04xQRKZlVCs",
+          "name": "Postgres account"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const balances = $input.all().map(item => item.json).filter(r => r && r.id !== undefined);\n\nreturn [{\n  json: {\n    success: true,\n    message: balances.length > 0\n      ? `Retrieved ${balances.length} leave balance record(s).`\n      : \"No leave balance records found.\",\n    data: balances\n  }\n}];"
+      },
+      "id": "61dc82f1-e014-4455-80c3-7abc0ff819dc",
+      "name": "Format Balance Success",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const error = $input.first().json;\nreturn [{\n  json: {\n    success: false,\n    message: \"Unable to retrieve leave balances.\",\n    error: error.message || \"Database error\"\n  }\n}];"
+      },
+      "id": "ebf81f73-e7a6-40d5-ad69-cad48e1ad0a4",
+      "name": "Format Database Error",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        0,
+        176
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $input.first().json }}",
+        "options": {}
+      },
+      "id": "3ef3af48-354b-4a97-b21c-72de5038000b",
+      "name": "Respond to Webhook",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        256,
+        176
+      ]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Get Leave Balances Webhook": {
+      "main": [
+        [
+          {
+            "node": "Parse Balance Filters",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Balance Filters": {
+      "main": [
+        [
+          {
+            "node": "Is Filter Valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Filter Valid?": {
+      "main": [
+        [
+          {
+            "node": "Query Leave Balances",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Format Filter Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Filter Error": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Query Leave Balances": {
+      "main": [
+        [
+          {
+            "node": "Format Balance Success",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Format Database Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Balance Success": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Database Error": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "16193591-62f9-4e48-a9aa-bb98536dd69e",
+  "meta": {
+    "instanceId": "8c96b29a6e7449166c8d1153862378b454f1014a0058f480482c21737388b20f"
+  },
+  "nodeGroups": [],
+  "id": "zew7jVFKTf0tU4d7",
+  "tags": []
+}

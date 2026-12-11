@@ -1,0 +1,180 @@
+{
+  "name": "HRMS - Create Employee",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "employees/create",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "54bb5cd0-e14c-405b-93be-c5220be74c01",
+      "name": "Create Employee Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        -672,
+        96
+      ],
+      "webhookId": "hrms-create-employee-webhook"
+    },
+    {
+      "parameters": {
+        "jsCode": "const input = $input.first().json;\nconst body = input.body ?? input;\n\nconst first_name = String(body.first_name ?? '').trim();\nconst last_name = String(body.last_name ?? '').trim();\nconst email = String(body.email ?? '').trim().toLowerCase();\n\nconst department = body.department\n    ? String(body.department).trim()\n    : null;\n\nconst designation = body.designation\n    ? String(body.designation).trim()\n    : null;\n\nif (!first_name || !last_name || !email) {\n    throw new Error('First name, last name, and email are required.');\n}\n\n// Email validation\nif (!email.includes('@') || !email.includes('.')) {\n    throw new Error('Please provide a valid email address.');\n}\n\nlet salary = null;\n\nif (body.salary !== undefined && body.salary !== null && body.salary !== '') {\n    salary = Number(body.salary);\n\n    if (!Number.isFinite(salary) || salary < 0) {\n        throw new Error('Salary must be a valid non-negative number.');\n    }\n}\n\nreturn [{\n    json: {\n        first_name,\n        last_name,\n        email,\n        department,\n        designation,\n        salary\n    }\n}];"
+      },
+      "id": "ff372546-5a5f-445f-a233-33c0625b1da7",
+      "name": "Validate Employee Data",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -448,
+        96
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO employees (\n    first_name,\n    last_name,\n    email,\n    department,\n    designation,\n    salary\n)\nVALUES ($1, $2, $3, $4, $5, $6)\nRETURNING\n    id,\n    first_name,\n    last_name,\n    email,\n    department,\n    designation,\n    salary,\n    joining_date;",
+        "options": {
+          "queryReplacement": "={{ [$json.first_name, $json.last_name, $json.email, $json.department, $json.designation, $json.salary] }}"
+        }
+      },
+      "id": "fd1eace7-00f8-4d07-bb34-4a509a46981e",
+      "name": "Insert Employee",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        -224,
+        96
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "rtJiJ04xQRKZlVCs",
+          "name": "Postgres account"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $input.first().json }}",
+        "options": {
+          "responseCode": 201
+        }
+      },
+      "id": "054090dc-2143-4725-bde5-c1c05201d878",
+      "name": "Respond to Webhook",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        224,
+        96
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const error = $input.first().json;\n\nconst message = error.message || \"\";\n\nif (message.includes(\"employees_email_key\")) {\n  return [{\n    json: {\n      success: false,\n      message: \"An employee with this email already exists. Please use a different email.\"\n    }\n  }];\n}\n\nreturn [{\n  json: {\n    success: false,\n    message: \"Employee creation failed. Please check the provided information and try again.\"\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        0,
+        192
+      ],
+      "id": "c8a9e3ed-41f6-4174-a9e2-85ffcd6f6a17",
+      "name": "Format Create Error"
+    },
+    {
+      "parameters": {
+        "jsCode": "const employee = $input.first().json;\n\nreturn [{\n  json: {\n    success: true,\n    message: `Employee ${employee.first_name} ${employee.last_name} (ID: ${employee.id}) created successfully.`,\n    data: employee\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "id": "045b3149-26c0-4b28-aa95-1aeced09555c",
+      "name": "Format Create Success"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Create Employee Webhook": {
+      "main": [
+        [
+          {
+            "node": "Validate Employee Data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Employee Data": {
+      "main": [
+        [
+          {
+            "node": "Insert Employee",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Insert Employee": {
+      "main": [
+        [
+          {
+            "node": "Format Create Success",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Format Create Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Create Error": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Create Success": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "852310d6-5502-41a4-9d43-94918b8d64e1",
+  "meta": {
+    "instanceId": "8c96b29a6e7449166c8d1153862378b454f1014a0058f480482c21737388b20f"
+  },
+  "nodeGroups": [],
+  "id": "vCAPSSU3hq4YmC7Q",
+  "tags": []
+}

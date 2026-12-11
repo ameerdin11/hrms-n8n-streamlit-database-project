@@ -1,0 +1,147 @@
+{
+  "name": "HRMS - Payroll 3 - Allowances & Deductions Adjustment",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "payroll/adjust",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "c2d02892-ff59-4066-b986-c6c2fe583dc3",
+      "name": "Webhook - Adjust Payroll",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "payroll-adjust-record"
+    },
+    {
+      "parameters": {
+        "jsCode": "const raw = $input.first().json.body ?? $input.first().json ?? {};\nconst employee_id = Number(raw.employee_id);\nconst pay_year = Number(raw.pay_year ?? 2026);\nconst pay_month = Number(raw.pay_month ?? 12);\nconst bonus_delta = Number(raw.bonus_delta ?? raw.bonus ?? 0);\nconst extra_allowance_delta = Number(raw.extra_allowance_delta ?? raw.total_allowances_delta ?? 0);\nconst other_deductions_delta = Number(raw.other_deductions_delta ?? raw.other_deductions ?? 0);\nconst notes = raw.notes ? String(raw.notes).trim() : null;\n\nif (!employee_id || !pay_year || !pay_month || pay_month < 1 || pay_month > 12) {\n  throw new Error('Valid employee_id, pay_year, and pay_month (1-12) are required.');\n}\n\nreturn [{\n  json: {\n    employee_id,\n    pay_year,\n    pay_month,\n    bonus_delta,\n    extra_allowance_delta,\n    other_deductions_delta,\n    notes\n  }\n}];"
+      },
+      "id": "c5003e31-e94c-4a53-a043-ae00246d52d4",
+      "name": "Validate Adjustment Input",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH updated AS (\n    UPDATE public.payroll_records pr\n    SET\n        total_allowances = GREATEST(0::NUMERIC, (pr.total_allowances + COALESCE($5::NUMERIC(12,2), 0)))::NUMERIC(12,2),\n        bonus = GREATEST(0::NUMERIC, (pr.bonus + COALESCE($4::NUMERIC(12,2), 0)))::NUMERIC(12,2),\n        other_deductions = GREATEST(0::NUMERIC, (pr.other_deductions + COALESCE($6::NUMERIC(12,2), 0)))::NUMERIC(12,2),\n        gross_salary = (\n            pr.basic_salary\n            + GREATEST(0::NUMERIC, (pr.total_allowances + COALESCE($5::NUMERIC(12,2), 0)))\n            + GREATEST(0::NUMERIC, (pr.bonus + COALESCE($4::NUMERIC(12,2), 0)))\n        )::NUMERIC(12,2),\n        tax_amount = ROUND((\n            GREATEST(\n                0::NUMERIC,\n                (\n                    pr.basic_salary\n                    + GREATEST(0::NUMERIC, (pr.total_allowances + COALESCE($5::NUMERIC(12,2), 0)))\n                    + GREATEST(0::NUMERIC, (pr.bonus + COALESCE($4::NUMERIC(12,2), 0)))\n                )\n                - pr.attendance_deduction\n                - GREATEST(0::NUMERIC, (pr.other_deductions + COALESCE($6::NUMERIC(12,2), 0)))\n            ) * (COALESCE((\n                SELECT es.tax_rate_percent\n                FROM public.employee_salaries es\n                WHERE es.employee_id = pr.employee_id\n                LIMIT 1\n            ), 0) / 100.0)\n        )::NUMERIC, 2),\n        updated_at = NOW()\n    WHERE pr.employee_id = $1::INT\n      AND pr.pay_year = $2::INT\n      AND pr.pay_month = $3::INT\n    RETURNING pr.*\n)\nUPDATE public.payroll_records pr\nSET net_salary = ROUND((\n    GREATEST(0::NUMERIC, u.gross_salary - u.attendance_deduction - u.other_deductions) - u.tax_amount\n)::NUMERIC, 2)\nFROM updated u\nWHERE pr.id = u.id\nRETURNING pr.*;",
+        "options": {
+          "queryReplacement": "={{ [$json.employee_id, $json.pay_year, $json.pay_month, $json.bonus_delta, $json.extra_allowance_delta, $json.other_deductions_delta, $json.notes] }}"
+        }
+      },
+      "id": "96530a1b-535f-45cc-a0ec-c824fc1f72b0",
+      "name": "PG - Adjust Payroll Record",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        512,
+        0
+      ],
+      "alwaysOutputData": true,
+      "credentials": {
+        "postgres": {
+          "id": "rtJiJ04xQRKZlVCs",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const rows = $input.all().map((i) => i.json);\nconst req = $('Validate Adjustment Input').first().json;\nif (!rows.length) {\n  return [{\n    json: {\n      success: false,\n      message: `No processed payroll record found for employee ${req.employee_id} in ${req.pay_month}/${req.pay_year}. Run Monthly Salary Processing first.`,\n      data: null\n    }\n  }];\n}\nreturn [{\n  json: {\n    success: true,\n    message: `Adjusted payroll for employee ${req.employee_id} (${req.pay_month}/${req.pay_year}).`,\n    data: rows[0]\n  }\n}];"
+      },
+      "id": "ba22fcda-c4d0-4e3b-a580-046fe5f675e5",
+      "name": "Format Adjustment Response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        752,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json }}",
+        "options": {}
+      },
+      "id": "b9867c4d-5e87-4fa4-8843-297c60586c7f",
+      "name": "Respond - Adjust Payroll",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        992,
+        0
+      ]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Webhook - Adjust Payroll": {
+      "main": [
+        [
+          {
+            "node": "Validate Adjustment Input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Adjustment Input": {
+      "main": [
+        [
+          {
+            "node": "PG - Adjust Payroll Record",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "PG - Adjust Payroll Record": {
+      "main": [
+        [
+          {
+            "node": "Format Adjustment Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Adjustment Response": {
+      "main": [
+        [
+          {
+            "node": "Respond - Adjust Payroll",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "5878c5fd-cebf-4bd2-8ec2-0c9ecb7ab722",
+  "meta": {
+    "instanceId": "8c96b29a6e7449166c8d1153862378b454f1014a0058f480482c21737388b20f"
+  },
+  "nodeGroups": [],
+  "id": "C1D78DS4euOiTBNV",
+  "tags": []
+}

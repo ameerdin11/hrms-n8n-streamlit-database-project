@@ -1,0 +1,254 @@
+{
+  "name": "HRMS - Approve Leave",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "PUT",
+        "path": "leaves/approve",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "5045c0a8-092f-4a94-a9b3-7c59305c377c",
+      "name": "Approve Leave Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        -928,
+        176
+      ],
+      "webhookId": "hrms-approve-leave-webhook"
+    },
+    {
+      "parameters": {
+        "jsCode": "const input = $input.first().json;\nconst body = input.body ?? input;\n\nconst leave_id = Number(body.leave_id ?? body.id);\nif (!Number.isInteger(leave_id) || leave_id <= 0) {\n  return [{\n    json: {\n      valid: false,\n      message: \"A valid positive leave_id is required.\"\n    }\n  }];\n}\n\nconst reviewed_by = body.reviewed_by !== undefined && body.reviewed_by !== null && String(body.reviewed_by).trim() !== \"\"\n  ? String(body.reviewed_by).trim()\n  : \"HR Admin\";\n\nreturn [{\n  json: {\n    valid: true,\n    leave_id,\n    reviewed_by\n  }\n}];"
+      },
+      "id": "3c68125a-9671-4096-b05e-c6aed7cdc37f",
+      "name": "Validate Approve Request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -704,
+        176
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-approve-valid",
+              "leftValue": "={{ $json.valid }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "059153fe-7261-4959-9a94-80ee2b39e9de",
+      "name": "Is Request Valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        -480,
+        176
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const err = $input.first().json;\nreturn [{\n  json: {\n    success: false,\n    message: err.message || \"Invalid leave approval request.\"\n  }\n}];"
+      },
+      "id": "160f976d-b740-4ef0-9582-ec1f4928d609",
+      "name": "Format Validation Error",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -256,
+        336
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH target_leave AS (\n    SELECT\n        lr.id,\n        lr.employee_id,\n        lr.leave_type,\n        lr.start_date,\n        lr.end_date,\n        lr.total_days,\n        lr.reason,\n        lr.status,\n        EXTRACT(YEAR FROM lr.start_date)::INT AS leave_year\n    FROM leave_requests lr\n    WHERE lr.id = $1\n),\ndeducted_balance AS (\n    UPDATE leave_balances lb\n    SET\n        used_days = lb.used_days + tl.total_days,\n        remaining_days = lb.remaining_days - tl.total_days\n    FROM target_leave tl\n    WHERE lb.employee_id = tl.employee_id\n      AND lb.leave_type = tl.leave_type\n      AND lb.year = tl.leave_year\n      AND tl.status = 'pending'\n      AND lb.remaining_days >= tl.total_days\n    RETURNING\n        lb.id AS balance_id,\n        lb.used_days,\n        lb.remaining_days\n),\nupdated_leave AS (\n    UPDATE leave_requests lr\n    SET\n        status = 'approved',\n        reviewed_by = $2,\n        reviewed_at = NOW()\n    FROM target_leave tl\n    CROSS JOIN deducted_balance db\n    WHERE lr.id = tl.id\n    RETURNING\n        lr.id,\n        lr.employee_id,\n        lr.leave_type,\n        lr.start_date,\n        lr.end_date,\n        lr.total_days,\n        lr.reason,\n        lr.status,\n        lr.reviewed_by,\n        lr.reviewed_at,\n        lr.created_at\n)\nSELECT\n    tl.id AS requested_id,\n    tl.status AS previous_status,\n    tl.total_days AS requested_days,\n    ul.id AS approved_id,\n    ul.employee_id,\n    ul.leave_type,\n    ul.start_date,\n    ul.end_date,\n    ul.total_days,\n    ul.reason,\n    ul.status,\n    ul.reviewed_by,\n    ul.reviewed_at,\n    db.used_days,\n    db.remaining_days\nFROM (SELECT 1) dummy\nLEFT JOIN target_leave tl ON TRUE\nLEFT JOIN deducted_balance db ON TRUE\nLEFT JOIN updated_leave ul ON TRUE;",
+        "options": {
+          "queryReplacement": "={{ [$json.leave_id, $json.reviewed_by] }}"
+        }
+      },
+      "id": "e092f4e9-8c30-4c97-826a-44497d395a4c",
+      "name": "Approve & Deduct Balance",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        -256,
+        64
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "rtJiJ04xQRKZlVCs",
+          "name": "Postgres account"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const req = $('Validate Approve Request').first().json;\nconst row = $input.first().json;\n\nif (!row || row.requested_id === null || row.requested_id === undefined) {\n  return [{\n    json: {\n      success: false,\n      message: `Leave request with ID ${req.leave_id} was not found.`\n    }\n  }];\n}\n\nif (row.previous_status !== 'pending') {\n  return [{\n    json: {\n      success: false,\n      message: `Leave request ${req.leave_id} cannot be approved because its current status is '${row.previous_status}'.`\n    }\n  }];\n}\n\nif (row.approved_id === null || row.approved_id === undefined) {\n  return [{\n    json: {\n      success: false,\n      message: `Cannot approve leave request ${req.leave_id}: insufficient remaining leave balance or missing balance record.`\n    }\n  }];\n}\n\nreturn [{\n  json: {\n    success: true,\n    message: `Leave request ${row.approved_id} approved (${row.total_days} ${row.leave_type} day(s) deducted; ${row.remaining_days} day(s) remaining).`,\n    data: {\n      id: row.approved_id,\n      employee_id: row.employee_id,\n      leave_type: row.leave_type,\n      start_date: row.start_date,\n      end_date: row.end_date,\n      total_days: row.total_days,\n      reason: row.reason,\n      status: row.status,\n      reviewed_by: row.reviewed_by,\n      reviewed_at: row.reviewed_at,\n      used_days: row.used_days,\n      remaining_days: row.remaining_days\n    }\n  }\n}];"
+      },
+      "id": "f51f3de5-5788-4e9b-af54-dcb3708e8915",
+      "name": "Format Approve Result",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const error = $input.first().json;\nreturn [{\n  json: {\n    success: false,\n    message: \"Database error while approving leave request.\",\n    error: error.message || \"Database error\"\n  }\n}];"
+      },
+      "id": "18f866d8-3bb8-4c6f-b692-4bedbb04727f",
+      "name": "Format Database Error",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        0,
+        176
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $input.first().json }}",
+        "options": {}
+      },
+      "id": "23c0d248-a033-4dc8-8d75-f3fb822f474e",
+      "name": "Respond to Webhook",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        256,
+        176
+      ]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Approve Leave Webhook": {
+      "main": [
+        [
+          {
+            "node": "Validate Approve Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Approve Request": {
+      "main": [
+        [
+          {
+            "node": "Is Request Valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Request Valid?": {
+      "main": [
+        [
+          {
+            "node": "Approve & Deduct Balance",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Format Validation Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Validation Error": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Approve & Deduct Balance": {
+      "main": [
+        [
+          {
+            "node": "Format Approve Result",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Format Database Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Approve Result": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Database Error": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "fb128e15-3e67-4c86-80d3-4e9373278913",
+  "meta": {
+    "instanceId": "8c96b29a6e7449166c8d1153862378b454f1014a0058f480482c21737388b20f"
+  },
+  "nodeGroups": [],
+  "id": "M7MwCf6YVTHBWDbu",
+  "tags": []
+}

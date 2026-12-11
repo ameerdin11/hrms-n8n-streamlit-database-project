@@ -1,0 +1,254 @@
+{
+  "name": "HRMS - Attendance Check-In",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "attendance/check-in",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "d2f835de-18a3-473b-9cca-962e5dc59096",
+      "name": "Check-In Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        -928,
+        176
+      ],
+      "webhookId": "hrms-attendance-check-in-webhook"
+    },
+    {
+      "parameters": {
+        "jsCode": "const input = $input.first().json;\nconst body = input.body ?? input;\n\nconst employee_id = Number(body.employee_id);\nif (!Number.isInteger(employee_id) || employee_id <= 0) {\n  return [{\n    json: {\n      valid: false,\n      message: \"A valid positive employee_id is required.\"\n    }\n  }];\n}\n\nconst dateRegex = /^\\d{4}-\\d{2}-\\d{2}$/;\nlet attendance_date;\nif (body.attendance_date !== undefined && body.attendance_date !== null && String(body.attendance_date).trim() !== \"\") {\n  const rawDate = String(body.attendance_date).trim();\n  if (!dateRegex.test(rawDate)) {\n    return [{\n      json: {\n        valid: false,\n        message: \"attendance_date must be in YYYY-MM-DD format.\"\n      }\n    }];\n  }\n  attendance_date = rawDate;\n} else {\n  attendance_date = new Date().toISOString().slice(0, 10);\n}\n\nlet check_in_at;\nif (body.check_in_at !== undefined && body.check_in_at !== null && String(body.check_in_at).trim() !== \"\") {\n  const parsedCheckIn = new Date(String(body.check_in_at).trim());\n  if (Number.isNaN(parsedCheckIn.getTime())) {\n    return [{\n      json: {\n        valid: false,\n        message: \"check_in_at must be a valid timestamp.\"\n      }\n    }];\n  }\n  check_in_at = parsedCheckIn.toISOString();\n} else {\n  check_in_at = new Date().toISOString();\n}\n\nconst notes = body.notes !== undefined && body.notes !== null && String(body.notes).trim() !== \"\"\n  ? String(body.notes).trim()\n  : null;\n\nreturn [{\n  json: {\n    valid: true,\n    employee_id,\n    attendance_date,\n    check_in_at,\n    notes\n  }\n}];"
+      },
+      "id": "ba58a973-aef1-470e-9018-6f31f4296ecc",
+      "name": "Validate Check-In Request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -704,
+        176
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-checkin-valid",
+              "leftValue": "={{ $json.valid }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "b435aa5b-15b4-4e47-9d37-b38b348ecfc6",
+      "name": "Is Request Valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        -480,
+        176
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const err = $input.first().json;\nreturn [{\n  json: {\n    success: false,\n    message: err.message || \"Invalid check-in request.\"\n  }\n}];"
+      },
+      "id": "7f91a19b-a329-4ab0-92eb-af1fb8f497ad",
+      "name": "Format Validation Error",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -256,
+        336
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH emp_check AS (\n    SELECT id\n    FROM employees\n    WHERE id = $1\n),\nexisting_log AS (\n    SELECT id, check_in_at, status\n    FROM attendance_logs\n    WHERE employee_id = $1\n      AND attendance_date = $2::DATE\n),\ncomputed AS (\n    SELECT\n        ec.id AS employee_id,\n        $2::DATE AS attendance_date,\n        $3::TIMESTAMPTZ AS check_in_at,\n        $4::TEXT AS notes,\n        el.id AS existing_id,\n        el.check_in_at AS existing_check_in_at,\n        (DATE_TRUNC('minute', ($3::TIMESTAMPTZ AT TIME ZONE 'Asia/Karachi'))::TIME - TIME '09:15:00') AS diff_after_grace\n    FROM emp_check ec\n    LEFT JOIN existing_log el ON TRUE\n),\nflagged AS (\n    SELECT\n        employee_id,\n        attendance_date,\n        check_in_at,\n        notes,\n        existing_id,\n        existing_check_in_at,\n        CASE\n            WHEN ($3::TIMESTAMPTZ AT TIME ZONE 'Asia/Karachi')::TIME > TIME '09:15:00'\n            THEN GREATEST(1, FLOOR(EXTRACT(EPOCH FROM (($3::TIMESTAMPTZ AT TIME ZONE 'Asia/Karachi')::TIME - TIME '09:00:00')) / 60.0)::INT)\n            ELSE 0\n        END AS late_minutes,\n        CASE\n            WHEN ($3::TIMESTAMPTZ AT TIME ZONE 'Asia/Karachi')::TIME > TIME '09:15:00'\n            THEN 'late'\n            ELSE 'present'\n        END AS computed_status\n    FROM computed\n),\ninserted_log AS (\n    INSERT INTO attendance_logs (\n        employee_id,\n        attendance_date,\n        check_in_at,\n        working_hours,\n        status,\n        late_minutes,\n        notes,\n        created_at,\n        updated_at\n    )\n    SELECT\n        f.employee_id,\n        f.attendance_date,\n        f.check_in_at,\n        0.00,\n        f.computed_status,\n        f.late_minutes,\n        f.notes,\n        NOW(),\n        NOW()\n    FROM flagged f\n    WHERE f.existing_id IS NULL\n    RETURNING\n        id,\n        employee_id,\n        attendance_date,\n        check_in_at,\n        check_out_at,\n        working_hours,\n        status,\n        late_minutes,\n        notes,\n        created_at,\n        updated_at\n)\nSELECT\n    f.employee_id AS found_employee_id,\n    f.existing_id,\n    f.existing_check_in_at,\n    f.computed_status,\n    f.late_minutes,\n    il.id,\n    il.attendance_date,\n    il.check_in_at,\n    il.check_out_at,\n    il.working_hours,\n    il.status,\n    il.late_minutes,\n    il.notes,\n    il.created_at,\n    il.updated_at\nFROM flagged f\nLEFT JOIN inserted_log il ON TRUE;",
+        "options": {
+          "queryReplacement": "={{ [$json.employee_id, $json.attendance_date, $json.check_in_at, $json.notes] }}"
+        }
+      },
+      "id": "b812c163-09a4-4ca9-9a16-a6a58540dfc6",
+      "name": "Record Check-In",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        -256,
+        64
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "rtJiJ04xQRKZlVCs",
+          "name": "Postgres account"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const req = $('Validate Check-In Request').first().json;\nconst row = $input.first().json;\n\nif (!row || row.found_employee_id === null || row.found_employee_id === undefined) {\n  return [{\n    json: {\n      success: false,\n      message: `Employee with ID ${req.employee_id} was not found.`\n    }\n  }];\n}\n\nif (row.existing_id !== null && row.existing_id !== undefined) {\n  return [{\n    json: {\n      success: false,\n      message: `Employee ${req.employee_id} already has an attendance log for ${req.attendance_date}.`\n    }\n  }];\n}\n\nconst lateText = row.late_minutes > 0 ? ` (${row.late_minutes} min late)` : \"\";\n\nreturn [{\n  json: {\n    success: true,\n    message: `Check-in recorded for employee ${row.employee_id} on ${row.attendance_date} with status '${row.status}'${lateText}.`,\n    data: {\n      id: row.id,\n      employee_id: row.employee_id,\n      full_name: row.full_name,\n      attendance_date: row.attendance_date,\n      check_in_at: row.check_in_at,\n      check_out_at: row.check_out_at,\n      working_hours: Number(row.working_hours ?? 0),\n      status: row.status,\n      late_minutes: Number(row.late_minutes ?? 0),\n      notes: row.notes,\n      created_at: row.created_at,\n      updated_at: row.updated_at\n    }\n  }\n}];"
+      },
+      "id": "f4bfeb31-8947-4fd4-ad40-dc64524fc150",
+      "name": "Format Check-In Result",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const error = $input.first().json;\nreturn [{\n  json: {\n    success: false,\n    message: \"Database error while recording check-in.\",\n    error: error.message || \"Database error\"\n  }\n}];"
+      },
+      "id": "46bf1cc7-dec3-4ddb-b67f-4581c4496ab4",
+      "name": "Format Database Error",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        0,
+        176
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $input.first().json }}",
+        "options": {}
+      },
+      "id": "c578c5b9-80f2-4c76-bf03-0546f0cdb456",
+      "name": "Respond to Webhook",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        256,
+        176
+      ]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Check-In Webhook": {
+      "main": [
+        [
+          {
+            "node": "Validate Check-In Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Check-In Request": {
+      "main": [
+        [
+          {
+            "node": "Is Request Valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Request Valid?": {
+      "main": [
+        [
+          {
+            "node": "Record Check-In",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Format Validation Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Validation Error": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Record Check-In": {
+      "main": [
+        [
+          {
+            "node": "Format Check-In Result",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Format Database Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Check-In Result": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Database Error": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "af97501b-732d-472d-9a48-721e4fdb7333",
+  "meta": {
+    "instanceId": "8c96b29a6e7449166c8d1153862378b454f1014a0058f480482c21737388b20f"
+  },
+  "nodeGroups": [],
+  "id": "kbnLpZCxSV62rOJt",
+  "tags": []
+}

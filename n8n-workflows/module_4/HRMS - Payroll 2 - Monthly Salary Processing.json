@@ -1,0 +1,146 @@
+{
+  "name": "HRMS - Payroll 2 - Monthly Salary Processing",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "payroll/process",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "d54ba102-8db4-45d2-b4a2-9442bb83ab2e",
+      "name": "Webhook - Process Payroll",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "payroll-monthly-process"
+    },
+    {
+      "parameters": {
+        "jsCode": "const raw = $input.first().json.body ?? $input.first().json ?? {};\nconst pay_year = Number(raw.pay_year ?? 2026);\nconst pay_month = Number(raw.pay_month ?? 12);\nconst employee_id = raw.employee_id !== undefined && raw.employee_id !== null && raw.employee_id !== '' ? Number(raw.employee_id) : null;\n\nif (!pay_year || !pay_month || pay_month < 1 || pay_month > 12) {\n  throw new Error('Valid pay_year and pay_month (1-12) are required.');\n}\n\nreturn [{ json: { pay_year, pay_month, employee_id } }];"
+      },
+      "id": "46fc7bc9-4a59-4a25-95f5-848190bf9432",
+      "name": "Validate Process Input",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH att_summary AS (\n    SELECT\n        al.employee_id,\n        COUNT(*) FILTER (WHERE al.status = 'absent')::INT AS absent_days,\n        COUNT(*) FILTER (WHERE al.status = 'half_day')::INT AS half_days\n    FROM public.attendance_logs al\n    WHERE EXTRACT(YEAR FROM al.attendance_date)::INT = $1::INT\n      AND EXTRACT(MONTH FROM al.attendance_date)::INT = $2::INT\n    GROUP BY al.employee_id\n),\ncalc AS (\n    SELECT\n        es.employee_id,\n        $1::INT AS pay_year,\n        $2::INT AS pay_month,\n        es.basic_salary,\n        (es.house_rent_allowance + es.medical_allowance + es.transport_allowance + es.other_allowances)::NUMERIC(12,2) AS total_allowances,\n        COALESCE(existing_pr.bonus, 0.00)::NUMERIC(12,2) AS bonus,\n        (es.basic_salary + es.house_rent_allowance + es.medical_allowance + es.transport_allowance + es.other_allowances + COALESCE(existing_pr.bonus, 0.00))::NUMERIC(12,2) AS gross_salary,\n        COALESCE(att.absent_days, 0) AS absent_days,\n        0::INT AS unpaid_leave_days,\n        ROUND(((es.basic_salary / 30.0) * (COALESCE(att.absent_days, 0) + (COALESCE(att.half_days, 0) * 0.5)))::NUMERIC, 2) AS attendance_deduction,\n        (es.provident_fund_deduction + es.other_deductions)::NUMERIC(12,2) AS other_deductions,\n        es.tax_rate_percent\n    FROM public.employee_salaries es\n    LEFT JOIN att_summary att ON att.employee_id = es.employee_id\n    LEFT JOIN public.payroll_records existing_pr\n      ON existing_pr.employee_id = es.employee_id\n     AND existing_pr.pay_year = $1::INT\n     AND existing_pr.pay_month = $2::INT\n    WHERE ($3::INT IS NULL OR es.employee_id = $3::INT)\n),\ntaxed AS (\n    SELECT\n        c.*,\n        GREATEST(0::NUMERIC, c.gross_salary - c.attendance_deduction - c.other_deductions) AS taxable_income,\n        ROUND((GREATEST(0::NUMERIC, c.gross_salary - c.attendance_deduction - c.other_deductions) * (c.tax_rate_percent / 100.0))::NUMERIC, 2) AS tax_amount\n    FROM calc c\n)\nINSERT INTO public.payroll_records (\n    employee_id,\n    pay_year,\n    pay_month,\n    basic_salary,\n    total_allowances,\n    bonus,\n    gross_salary,\n    absent_days,\n    unpaid_leave_days,\n    attendance_deduction,\n    other_deductions,\n    tax_amount,\n    net_salary,\n    payment_status,\n    created_at,\n    updated_at\n)\nSELECT\n    t.employee_id,\n    t.pay_year,\n    t.pay_month,\n    t.basic_salary,\n    t.total_allowances,\n    t.bonus,\n    t.gross_salary,\n    t.absent_days,\n    t.unpaid_leave_days,\n    t.attendance_deduction,\n    t.other_deductions,\n    t.tax_amount,\n    ROUND((t.taxable_income - t.tax_amount)::NUMERIC, 2) AS net_salary,\n    'processed',\n    NOW(),\n    NOW()\nFROM taxed t\nON CONFLICT (employee_id, pay_year, pay_month)\nDO UPDATE SET\n    basic_salary = EXCLUDED.basic_salary,\n    total_allowances = EXCLUDED.total_allowances,\n    gross_salary = EXCLUDED.gross_salary,\n    absent_days = EXCLUDED.absent_days,\n    attendance_deduction = EXCLUDED.attendance_deduction,\n    other_deductions = EXCLUDED.other_deductions,\n    tax_amount = EXCLUDED.tax_amount,\n    net_salary = EXCLUDED.net_salary,\n    updated_at = NOW()\nRETURNING *;",
+        "options": {
+          "queryReplacement": "={{ [$json.pay_year, $json.pay_month, $json.employee_id] }}"
+        }
+      },
+      "id": "8f09f710-2faf-4498-88ba-a12fd7211c0d",
+      "name": "PG - Process Monthly Payroll",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        512,
+        0
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "rtJiJ04xQRKZlVCs",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const rows = $input.all().map((i) => i.json);\nconst req = $('Validate Process Input').first().json;\nreturn [{\n  json: {\n    success: rows.length > 0,\n    message: rows.length > 0\n      ? `Processed payroll for ${rows.length} employee(s) for ${req.pay_month}/${req.pay_year}.`\n      : `No salary structures found to process for ${req.pay_month}/${req.pay_year}.`,\n    data: rows\n  }\n}];"
+      },
+      "id": "b83d6055-551c-485c-b62a-86ef43d5d9f2",
+      "name": "Format Process Response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        752,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json }}",
+        "options": {}
+      },
+      "id": "baf60180-ec64-422d-8c0b-f742af848a9b",
+      "name": "Respond - Process Payroll",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        992,
+        0
+      ]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Webhook - Process Payroll": {
+      "main": [
+        [
+          {
+            "node": "Validate Process Input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Process Input": {
+      "main": [
+        [
+          {
+            "node": "PG - Process Monthly Payroll",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "PG - Process Monthly Payroll": {
+      "main": [
+        [
+          {
+            "node": "Format Process Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Process Response": {
+      "main": [
+        [
+          {
+            "node": "Respond - Process Payroll",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "36e77b7a-bff6-47a2-8d4a-982c081fec26",
+  "meta": {
+    "instanceId": "8c96b29a6e7449166c8d1153862378b454f1014a0058f480482c21737388b20f"
+  },
+  "nodeGroups": [],
+  "id": "l95yjm2dBSYzmBft",
+  "tags": []
+}

@@ -1,0 +1,253 @@
+{
+  "name": "HRMS - Attendance Monthly Report",
+  "nodes": [
+    {
+      "parameters": {
+        "path": "attendance/report",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "f4115f66-aa18-4d13-a631-e05b99170834",
+      "name": "Attendance Report Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        -928,
+        176
+      ],
+      "webhookId": "hrms-attendance-report-webhook"
+    },
+    {
+      "parameters": {
+        "jsCode": "const input = $input.first().json;\nconst query = input.query ?? input.body ?? input;\n\nconst now = new Date();\nconst defaultYear = now.getFullYear();\nconst defaultMonth = now.getMonth() + 1;\n\nlet year = defaultYear;\nif (query.year !== undefined && query.year !== null && String(query.year).trim() !== \"\") {\n  const parsedYear = Number(query.year);\n  if (!Number.isInteger(parsedYear) || parsedYear < 2000 || parsedYear > 2100) {\n    return [{\n      json: {\n        valid: false,\n        message: \"year must be an integer between 2000 and 2100.\"\n      }\n    }];\n  }\n  year = parsedYear;\n}\n\nlet month = defaultMonth;\nif (query.month !== undefined && query.month !== null && String(query.month).trim() !== \"\") {\n  const parsedMonth = Number(query.month);\n  if (!Number.isInteger(parsedMonth) || parsedMonth < 1 || parsedMonth > 12) {\n    return [{\n      json: {\n        valid: false,\n        message: \"month must be an integer between 1 and 12.\"\n      }\n    }];\n  }\n  month = parsedMonth;\n}\n\nlet employee_id = null;\nif (query.employee_id !== undefined && query.employee_id !== null && String(query.employee_id).trim() !== \"\") {\n  const parsedEmp = Number(query.employee_id);\n  if (!Number.isInteger(parsedEmp) || parsedEmp <= 0) {\n    return [{\n      json: {\n        valid: false,\n        message: \"employee_id must be a positive integer when provided.\"\n      }\n    }];\n  }\n  employee_id = parsedEmp;\n}\n\nlet status = null;\nconst allowedStatuses = new Set([\"present\", \"late\", \"absent\", \"half_day\", \"on_leave\"]);\nif (query.status !== undefined && query.status !== null && String(query.status).trim() !== \"\") {\n  const rawStatus = String(query.status).trim().toLowerCase();\n  if (rawStatus !== \"all\") {\n    if (!allowedStatuses.has(rawStatus)) {\n      return [{\n        json: {\n          valid: false,\n          message: \"status must be one of: All, present, late, absent, half_day, on_leave.\"\n        }\n      }];\n    }\n    status = rawStatus;\n  }\n}\n\nreturn [{\n  json: {\n    valid: true,\n    year,\n    month,\n    employee_id,\n    status\n  }\n}];"
+      },
+      "id": "35981fe3-e0c0-4f0d-8e01-0fb72461c438",
+      "name": "Validate Report Query",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -704,
+        176
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-report-valid",
+              "leftValue": "={{ $json.valid }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "44b832e8-979c-4823-9905-ac576666c1d2",
+      "name": "Is Query Valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        -480,
+        176
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const err = $input.first().json;\nreturn [{\n  json: {\n    success: false,\n    message: err.message || \"Invalid attendance report query parameters.\"\n  }\n}];"
+      },
+      "id": "67369788-e24f-45c3-b8e5-76b94deb68c7",
+      "name": "Format Validation Error",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -256,
+        336
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT\n    al.id,\n    al.employee_id,\n    al.attendance_date,\n    al.check_in_at,\n    al.check_out_at,\n    al.working_hours,\n    al.status,\n    al.late_minutes,\n    al.notes,\n    al.created_at,\n    al.updated_at\nFROM attendance_logs al\nWHERE EXTRACT(YEAR FROM al.attendance_date)::INT = $1\n  AND EXTRACT(MONTH FROM al.attendance_date)::INT = $2\n  AND ($3::INT IS NULL OR al.employee_id = $3)\n  AND ($4::VARCHAR(20) IS NULL OR al.status = $4)\nORDER BY al.attendance_date DESC, al.employee_id ASC;",
+        "options": {
+          "queryReplacement": "={{ [$json.year, $json.month, $json.employee_id, $json.status] }}"
+        }
+      },
+      "id": "2d60bc8a-ddd3-4491-ac92-14e9b7dd6e32",
+      "name": "Fetch Monthly Attendance",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        -256,
+        64
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "rtJiJ04xQRKZlVCs",
+          "name": "Postgres account"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const req = $('Validate Report Query').first().json;\nconst rows = $input.all().map((item) => item.json).filter((r) => r && r.id !== undefined && r.id !== null);\n\nconst formatted = rows.map((r) => ({\n  id: r.id,\n  employee_id: r.employee_id,\n  full_name: r.full_name,\n  attendance_date: r.attendance_date,\n  check_in_at: r.check_in_at,\n  check_out_at: r.check_out_at,\n  working_hours: Number(r.working_hours ?? 0),\n  status: r.status,\n  late_minutes: Number(r.late_minutes ?? 0),\n  notes: r.notes,\n  created_at: r.created_at,\n  updated_at: r.updated_at\n}));\n\nconst totalHours = Number(\n  formatted.reduce((sum, item) => sum + item.working_hours, 0).toFixed(2)\n);\nconst totalLateMinutes = formatted.reduce((sum, item) => sum + item.late_minutes, 0);\nconst presentCount = formatted.filter((item) => item.status === \"present\").length;\nconst lateCount = formatted.filter((item) => item.status === \"late\").length;\nconst absentCount = formatted.filter((item) => item.status === \"absent\").length;\n\nconst periodLabel = `${req.year}-${String(req.month).padStart(2, \"0\")}`;\n\nreturn [{\n  json: {\n    success: true,\n    message: `Fetched ${formatted.length} attendance record(s) for ${periodLabel} (${presentCount} present, ${lateCount} late, ${absentCount} absent, ${totalHours.toFixed(2)}h total).`,\n    summary: {\n      year: req.year,\n      month: req.month,\n      period: periodLabel,\n      total_records: formatted.length,\n      present_count: presentCount,\n      late_count: lateCount,\n      absent_count: absentCount,\n      total_working_hours: totalHours,\n      total_late_minutes: totalLateMinutes\n    },\n    data: formatted\n  }\n}];"
+      },
+      "id": "36547e4b-f80c-4055-80e1-7ab53957fb4f",
+      "name": "Format Monthly Report",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const error = $input.first().json;\nreturn [{\n  json: {\n    success: false,\n    message: \"Database error while fetching monthly attendance report.\",\n    error: error.message || \"Database error\"\n  }\n}];"
+      },
+      "id": "c98ed544-f146-4a6f-a26c-3912d7614080",
+      "name": "Format Database Error",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        0,
+        176
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $input.first().json }}",
+        "options": {}
+      },
+      "id": "960dfc62-5c82-4bbe-ac10-2a6bf42651d5",
+      "name": "Respond to Webhook",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        256,
+        176
+      ]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Attendance Report Webhook": {
+      "main": [
+        [
+          {
+            "node": "Validate Report Query",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Report Query": {
+      "main": [
+        [
+          {
+            "node": "Is Query Valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Query Valid?": {
+      "main": [
+        [
+          {
+            "node": "Fetch Monthly Attendance",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Format Validation Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Validation Error": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Monthly Attendance": {
+      "main": [
+        [
+          {
+            "node": "Format Monthly Report",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Format Database Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Monthly Report": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Database Error": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "5506c9ba-9616-4d8e-b3a1-cb1c7a086889",
+  "meta": {
+    "instanceId": "8c96b29a6e7449166c8d1153862378b454f1014a0058f480482c21737388b20f"
+  },
+  "nodeGroups": [],
+  "id": "i80zTiRV76UmIlyt",
+  "tags": []
+}

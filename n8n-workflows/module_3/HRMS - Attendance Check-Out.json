@@ -1,0 +1,254 @@
+{
+  "name": "HRMS - Attendance Check-Out",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "PUT",
+        "path": "attendance/check-out",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "290f1d0e-39f0-480c-ae18-60e3db2cae70",
+      "name": "Check-Out Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        -928,
+        176
+      ],
+      "webhookId": "hrms-attendance-check-out-webhook"
+    },
+    {
+      "parameters": {
+        "jsCode": "const input = $input.first().json;\nconst body = input.body ?? input;\n\nconst employee_id = Number(body.employee_id);\nif (!Number.isInteger(employee_id) || employee_id <= 0) {\n  return [{\n    json: {\n      valid: false,\n      message: \"A valid positive employee_id is required.\"\n    }\n  }];\n}\n\nconst dateRegex = /^\\d{4}-\\d{2}-\\d{2}$/;\nlet attendance_date;\nif (body.attendance_date !== undefined && body.attendance_date !== null && String(body.attendance_date).trim() !== \"\") {\n  const rawDate = String(body.attendance_date).trim();\n  if (!dateRegex.test(rawDate)) {\n    return [{\n      json: {\n        valid: false,\n        message: \"attendance_date must be in YYYY-MM-DD format.\"\n      }\n    }];\n  }\n  attendance_date = rawDate;\n} else {\n  attendance_date = new Date().toISOString().slice(0, 10);\n}\n\nlet check_out_at;\nif (body.check_out_at !== undefined && body.check_out_at !== null && String(body.check_out_at).trim() !== \"\") {\n  const parsedCheckOut = new Date(String(body.check_out_at).trim());\n  if (Number.isNaN(parsedCheckOut.getTime())) {\n    return [{\n      json: {\n        valid: false,\n        message: \"check_out_at must be a valid timestamp.\"\n      }\n    }];\n  }\n  check_out_at = parsedCheckOut.toISOString();\n} else {\n  check_out_at = new Date().toISOString();\n}\n\nconst notes = body.notes !== undefined && body.notes !== null && String(body.notes).trim() !== \"\"\n  ? String(body.notes).trim()\n  : null;\n\nreturn [{\n  json: {\n    valid: true,\n    employee_id,\n    attendance_date,\n    check_out_at,\n    notes\n  }\n}];"
+      },
+      "id": "e5312634-bece-4d5e-89d0-3edbe7ca1466",
+      "name": "Validate Check-Out Request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -704,
+        176
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-checkout-valid",
+              "leftValue": "={{ $json.valid }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "1c7fbe74-3b36-4a27-a1a0-2d7a554aec48",
+      "name": "Is Request Valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        -480,
+        176
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const err = $input.first().json;\nreturn [{\n  json: {\n    success: false,\n    message: err.message || \"Invalid check-out request.\"\n  }\n}];"
+      },
+      "id": "e0d3a6bc-e24f-483b-aff4-7c2315cfd7c9",
+      "name": "Format Validation Error",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -256,
+        336
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH target_log AS (\n    SELECT\n        al.id,\n        al.employee_id,\n        al.attendance_date,\n        al.check_in_at,\n        al.check_out_at,\n        al.status,\n        al.late_minutes,\n        al.notes\n    FROM attendance_logs al\n    WHERE al.employee_id = $1\n      AND al.attendance_date = $2::DATE\n),\nupdated_log AS (\n    UPDATE attendance_logs al\n    SET\n        check_out_at = $3::TIMESTAMPTZ,\n        working_hours = ROUND(\n            GREATEST(0, EXTRACT(EPOCH FROM ($3::TIMESTAMPTZ - tl.check_in_at)) / 3600.0)::NUMERIC,\n            2\n        ),\n        notes = COALESCE($4::TEXT, al.notes),\n        updated_at = NOW()\n    FROM target_log tl\n    WHERE al.id = tl.id\n      AND tl.check_in_at IS NOT NULL\n      AND $3::TIMESTAMPTZ >= tl.check_in_at\n    RETURNING\n        al.id,\n        al.employee_id,\n        al.attendance_date,\n        al.check_in_at,\n        al.check_out_at,\n        al.working_hours,\n        al.status,\n        al.late_minutes,\n        al.notes,\n        al.created_at,\n        al.updated_at\n)\nSELECT\n    tl.id AS found_log_id,\n    tl.check_in_at AS existing_check_in_at,\n    tl.check_out_at AS previous_check_out_at,\n    ul.id,\n    ul.employee_id,\n    ul.attendance_date,\n    ul.check_in_at,\n    ul.check_out_at,\n    ul.working_hours,\n    ul.status,\n    ul.late_minutes,\n    ul.notes,\n    ul.created_at,\n    ul.updated_at\nFROM (SELECT 1) dummy\nLEFT JOIN target_log tl ON TRUE\nLEFT JOIN updated_log ul ON TRUE;",
+        "options": {
+          "queryReplacement": "={{ [$json.employee_id, $json.attendance_date, $json.check_out_at, $json.notes] }}"
+        }
+      },
+      "id": "6f19a0f8-c638-47a4-8d2c-cb87a64068f9",
+      "name": "Record Check-Out & Hours",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        -256,
+        64
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "rtJiJ04xQRKZlVCs",
+          "name": "Postgres account"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const req = $('Validate Check-Out Request').first().json;\nconst row = $input.first().json;\n\nif (!row || row.found_log_id === null || row.found_log_id === undefined) {\n  return [{\n    json: {\n      success: false,\n      message: `No attendance check-in found for employee ${req.employee_id} on ${req.attendance_date}.`\n    }\n  }];\n}\n\nif (row.existing_check_in_at === null || row.existing_check_in_at === undefined) {\n  return [{\n    json: {\n      success: false,\n      message: `Employee ${req.employee_id} has no check-in timestamp recorded on ${req.attendance_date}.`\n    }\n  }];\n}\n\nif (row.id === null || row.id === undefined) {\n  return [{\n    json: {\n      success: false,\n      message: `check_out_at cannot be earlier than check_in_at for employee ${req.employee_id} on ${req.attendance_date}.`\n    }\n  }];\n}\n\nconst hours = Number(row.working_hours ?? 0);\n\nreturn [{\n  json: {\n    success: true,\n    message: `Check-out recorded for employee ${row.employee_id} on ${row.attendance_date}. Total working hours: ${hours.toFixed(2)}h.`,\n    data: {\n      id: row.id,\n      employee_id: row.employee_id,\n      full_name: row.full_name,\n      attendance_date: row.attendance_date,\n      check_in_at: row.check_in_at,\n      check_out_at: row.check_out_at,\n      working_hours: hours,\n      status: row.status,\n      late_minutes: Number(row.late_minutes ?? 0),\n      notes: row.notes,\n      created_at: row.created_at,\n      updated_at: row.updated_at\n    }\n  }\n}];"
+      },
+      "id": "dfb31b00-d787-4009-afe4-1a8c3f7d0b2c",
+      "name": "Format Check-Out Result",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const error = $input.first().json;\nreturn [{\n  json: {\n    success: false,\n    message: \"Database error while recording check-out.\",\n    error: error.message || \"Database error\"\n  }\n}];"
+      },
+      "id": "ea18f9a9-3b18-40f4-9c72-17b506da0bf6",
+      "name": "Format Database Error",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        0,
+        176
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $input.first().json }}",
+        "options": {}
+      },
+      "id": "5a480c9c-c480-4f75-87b5-7e9a49a4a169",
+      "name": "Respond to Webhook",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        256,
+        176
+      ]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Check-Out Webhook": {
+      "main": [
+        [
+          {
+            "node": "Validate Check-Out Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Check-Out Request": {
+      "main": [
+        [
+          {
+            "node": "Is Request Valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Request Valid?": {
+      "main": [
+        [
+          {
+            "node": "Record Check-Out & Hours",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Format Validation Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Validation Error": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Record Check-Out & Hours": {
+      "main": [
+        [
+          {
+            "node": "Format Check-Out Result",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Format Database Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Check-Out Result": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Database Error": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "b65b6a76-39be-4789-a985-f98e7af7c550",
+  "meta": {
+    "instanceId": "8c96b29a6e7449166c8d1153862378b454f1014a0058f480482c21737388b20f"
+  },
+  "nodeGroups": [],
+  "id": "bKz66OLPBZx0auVN",
+  "tags": []
+}

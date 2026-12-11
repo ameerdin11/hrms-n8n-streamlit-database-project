@@ -1,0 +1,178 @@
+{
+  "name": "HRMS - Update Employee",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "PUT",
+        "path": "employees/update",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "78cf4739-559e-4869-9b8e-a93fd56a36cb",
+      "name": "Update Employee Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        -672,
+        96
+      ],
+      "webhookId": "hrms-update-employee-webhook"
+    },
+    {
+      "parameters": {
+        "jsCode": "const input = $input.first().json;\nconst body = input.body ?? input;\n\nconst id = Number(body.id);\n\nif (!Number.isInteger(id) || id <= 0) {\n    throw new Error(\"A valid employee ID is required.\");\n}\n\nconst allowedFields = [\n    \"first_name\",\n    \"last_name\",\n    \"email\",\n    \"department\",\n    \"designation\",\n    \"salary\"\n];\n\nconst employee = { id };\n\nfor (const field of allowedFields) {\n    if (body[field] !== undefined && body[field] !== null) {\n        employee[field] = body[field];\n    } else {\n        employee[field] = null;\n    }\n}\n\nif (Object.keys(employee).length === 1) {\n    throw new Error(\"At least one field must be provided for update.\");\n}\n\nreturn [{ json: employee }];"
+      },
+      "id": "d25fdbc8-6259-4575-a902-6a559ad3adef",
+      "name": "Validate Employee Data",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -448,
+        96
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE employees\nSET\n    first_name = COALESCE($2, first_name),\n    last_name = COALESCE($3, last_name),\n    email = COALESCE($4, email),\n    department = COALESCE($5, department),\n    designation = COALESCE($6, designation),\n    salary = COALESCE($7, salary)\nWHERE id = $1\nRETURNING\n    id,\n    first_name,\n    last_name,\n    email,\n    department,\n    designation,\n    salary,\n    joining_date;",
+        "options": {
+          "queryReplacement": "={{ [\n  $json.id,\n  $json.first_name,\n  $json.last_name,\n  $json.email,\n  $json.department,\n  $json.designation,\n  $json.salary\n] }}"
+        }
+      },
+      "id": "da1e772d-4a4f-44c5-804a-c1c78522a94f",
+      "name": "Update Employee",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        -224,
+        96
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "rtJiJ04xQRKZlVCs",
+          "name": "Postgres account"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $input.all().map(item => item.json) }}",
+        "options": {}
+      },
+      "id": "b8d6dbb6-8fbe-43f9-8a68-b3662fb50f0d",
+      "name": "Respond to Webhook",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        224,
+        96
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const error = $input.first().json;\nconst message = error.message || \"\";\n\nif (message.includes(\"employees_email_key\")) {\n  return [{\n    json: {\n      success: false,\n      message: \"This email address is already assigned to another employee.\"\n    }\n  }];\n}\n\nreturn [{\n  json: {\n    success: false,\n    message: \"Unable to update employee. Please check the employee ID and provided information.\",\n    error: message\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        0,
+        192
+      ],
+      "id": "9d3a2dd7-df6c-4742-af14-80789be21594",
+      "name": "Format Update Error"
+    },
+    {
+      "parameters": {
+        "jsCode": "const employee = $input.first().json;\n\nreturn [{\n  json: {\n    success: true,\n    message: `Employee ${employee.id} (${employee.first_name} ${employee.last_name}) updated successfully.`,\n    data: employee\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "id": "e2edbda7-1736-4746-9dc9-9426ca251706",
+      "name": "Format Update success"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Update Employee Webhook": {
+      "main": [
+        [
+          {
+            "node": "Validate Employee Data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Employee Data": {
+      "main": [
+        [
+          {
+            "node": "Update Employee",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Update Employee": {
+      "main": [
+        [
+          {
+            "node": "Format Update success",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Format Update Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Update Error": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Update success": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "d4e68a9f-afe1-439e-a71a-f6f375427290",
+  "meta": {
+    "instanceId": "8c96b29a6e7449166c8d1153862378b454f1014a0058f480482c21737388b20f"
+  },
+  "nodeGroups": [],
+  "id": "bIzaZAG3DAVD5nYi",
+  "tags": []
+}

@@ -1,0 +1,146 @@
+{
+  "name": "HRMS - Payroll 5 - Monthly Payroll Report",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "payroll/report",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "5e3304da-223b-4227-ac5b-a04c3c4306ca",
+      "name": "Webhook - Monthly Payroll Report",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "payroll-monthly-report"
+    },
+    {
+      "parameters": {
+        "jsCode": "const raw = $input.first().json.body ?? $input.first().json.query ?? $input.first().json ?? {};\nconst pay_year = Number(raw.pay_year ?? 2026);\nconst pay_month = Number(raw.pay_month ?? 12);\nconst payment_status = raw.payment_status ? String(raw.payment_status).trim().toLowerCase() : null;\n\nif (!pay_year || !pay_month || pay_month < 1 || pay_month > 12) {\n  throw new Error('Valid pay_year and pay_month (1-12) are required.');\n}\n\nreturn [{ json: { pay_year, pay_month, payment_status } }];"
+      },
+      "id": "a5711ff3-90b2-4ee0-8cc3-b4c87f69c28c",
+      "name": "Validate Report Input",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT\n    pr.id,\n    pr.employee_id,\n    pr.pay_year,\n    pr.pay_month,\n    pr.basic_salary,\n    pr.total_allowances,\n    pr.bonus,\n    pr.gross_salary,\n    pr.absent_days,\n    pr.unpaid_leave_days,\n    pr.attendance_deduction,\n    pr.other_deductions,\n    (pr.attendance_deduction + pr.other_deductions)::NUMERIC(12,2) AS total_deductions,\n    pr.tax_amount,\n    pr.net_salary,\n    pr.payment_status,\n    pr.paid_at,\n    pr.notes,\n    pr.created_at,\n    pr.updated_at\nFROM public.payroll_records pr\nWHERE pr.pay_year = $1::INT\n  AND pr.pay_month = $2::INT\n  AND ($3::VARCHAR(20) IS NULL OR pr.payment_status = $3::VARCHAR(20))\nORDER BY pr.employee_id ASC;",
+        "options": {
+          "queryReplacement": "={{ [$json.pay_year, $json.pay_month, $json.payment_status] }}"
+        }
+      },
+      "id": "cc900af3-1090-4b7b-abd3-01510bc443bc",
+      "name": "PG - Fetch Monthly Payroll Report",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        512,
+        0
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "rtJiJ04xQRKZlVCs",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const rows = $input.all().map((i) => i.json);\nconst req = $('Validate Report Input').first().json;\n\nconst sumField = (field) => Number(\n  rows.reduce((acc, r) => acc + Number(r[field] ?? 0), 0).toFixed(2)\n);\n\nconst summary = {\n  pay_year: req.pay_year,\n  pay_month: req.pay_month,\n  pay_period: `${req.pay_year}-${String(req.pay_month).padStart(2, '0')}`,\n  payment_status_filter: req.payment_status,\n  total_employees: rows.length,\n  total_basic_salary: sumField('basic_salary'),\n  total_allowances: sumField('total_allowances'),\n  total_bonus: sumField('bonus'),\n  total_gross_salary: sumField('gross_salary'),\n  total_attendance_deductions: sumField('attendance_deduction'),\n  total_other_deductions: sumField('other_deductions'),\n  total_deductions: sumField('total_deductions'),\n  total_tax: sumField('tax_amount'),\n  total_net_payout: sumField('net_salary')\n};\n\nreturn [{\n  json: {\n    success: true,\n    message: rows.length > 0\n      ? `Monthly payroll report generated for ${req.pay_month}/${req.pay_year} (${rows.length} employee(s)).`\n      : `No payroll records found for ${req.pay_month}/${req.pay_year}.`,\n    summary,\n    data: rows\n  }\n}];"
+      },
+      "id": "40e7c93a-fa99-48a9-9f55-7ef985e7c505",
+      "name": "Format Payroll Report Response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        752,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json }}",
+        "options": {}
+      },
+      "id": "66a90a35-a166-4c62-a062-c7e7ccd99dcd",
+      "name": "Respond - Monthly Payroll Report",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        992,
+        0
+      ]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Webhook - Monthly Payroll Report": {
+      "main": [
+        [
+          {
+            "node": "Validate Report Input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Report Input": {
+      "main": [
+        [
+          {
+            "node": "PG - Fetch Monthly Payroll Report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "PG - Fetch Monthly Payroll Report": {
+      "main": [
+        [
+          {
+            "node": "Format Payroll Report Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Payroll Report Response": {
+      "main": [
+        [
+          {
+            "node": "Respond - Monthly Payroll Report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "7e64953a-fdce-4587-b2f1-dfc5cea03f7b",
+  "meta": {
+    "instanceId": "8c96b29a6e7449166c8d1153862378b454f1014a0058f480482c21737388b20f"
+  },
+  "nodeGroups": [],
+  "id": "LqVY541oQweOgZP8",
+  "tags": []
+}

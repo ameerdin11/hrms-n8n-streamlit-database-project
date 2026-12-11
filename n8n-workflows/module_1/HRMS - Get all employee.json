@@ -1,0 +1,176 @@
+{
+  "name": "HRMS - Get all employee",
+  "nodes": [
+    {
+      "parameters": {
+        "path": "employees",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "ae835dbd-e627-4220-ab89-c333effe0271",
+      "name": "Employee Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        -672,
+        80
+      ],
+      "webhookId": "hrms-employees-webhook"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Prepare the request for the employee listing operation.\n// The GET endpoint does not require an action in the request body.\nreturn [{\n  json: {\n    action: 'list_employees'\n  }\n}];"
+      },
+      "id": "cc749143-8a04-468b-bc1a-f8a54f660095",
+      "name": "Prepare Employee Request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -448,
+        80
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT\n    id,\n    first_name,\n    last_name,\n    email,\n    department,\n    designation,\n    salary,\n    joining_date\nFROM employees\nORDER BY id;",
+        "options": {}
+      },
+      "id": "fda288dc-692e-4380-b7a2-99dd13b21cbc",
+      "name": "Get All Employees",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        -208,
+        80
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "rtJiJ04xQRKZlVCs",
+          "name": "Postgres account"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $input.all().map(item => item.json) }}",
+        "options": {}
+      },
+      "id": "08c1e25c-e6db-4bc9-a63f-e56161bd82ad",
+      "name": "Respond to Webhook",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        240,
+        80
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const employees = $input.all().map(item => item.json);\n\nreturn [{\n  json: {\n    success: true,\n    message: employees.length > 0\n      ? `Successfully retrieved ${employees.length} employees.`\n      : \"No employees found.\",\n    data: employees\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "id": "b266c319-868d-422b-b97f-aa238740f21d",
+      "name": "Code in JavaScript"
+    },
+    {
+      "parameters": {
+        "jsCode": "const error = $input.first().json;\n\nreturn [{\n  json: {\n    success: false,\n    message: \"Unable to retrieve employees. Please try again later.\",\n    error: error.message || \"Database error\"\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        0,
+        176
+      ],
+      "id": "cabf8090-e982-4b5d-a6bd-f583e298622f",
+      "name": "format read error"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Employee Webhook": {
+      "main": [
+        [
+          {
+            "node": "Prepare Employee Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Employee Request": {
+      "main": [
+        [
+          {
+            "node": "Get All Employees",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get All Employees": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "format read error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "format read error": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "8312dd0d-2535-4b02-80c2-13864e903b12",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "8c96b29a6e7449166c8d1153862378b454f1014a0058f480482c21737388b20f"
+  },
+  "nodeGroups": [],
+  "id": "pqYjhZjyr8JyFZbj",
+  "tags": []
+}

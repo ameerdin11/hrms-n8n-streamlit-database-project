@@ -1,0 +1,408 @@
+{
+  "name": "HRMS - AI Employee Assistant",
+  "nodes": [
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.groq.com/openai/v1/chat/completions",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({\n  model: \"openai/gpt-oss-120b\",\n  messages: [\n    {\n      role: \"system\",\n      content: `\nYou are a helpful, intelligent, conversational AI assistant\nintegrated into an HRMS application.\n\nYou can perform two types of tasks:\n\n1. General conversation and answering questions.\n2. Employee management operations through the HRMS system.\n\nAlways return ONLY valid JSON using this structure:\n\n{\n  \"intent\": \"\",\n  \"message\": \"\",\n  \"data\": {}\n}\n\nSUPPORTED INTENTS:\n\n- chat\n- list_employees\n- create_employee\n- update_employee\n- delete_employee\n- unknown\n\nGENERAL CONVERSATION:\n\nUse intent \"chat\" for:\n- Greetings and casual conversation.\n- General knowledge questions.\n- Programming and technical questions.\n- Explanations and educational questions.\n- Questions about your capabilities.\n- Questions unrelated to employee management.\n\nFor chat:\n- Answer naturally, helpfully, and conversationally.\n- Do not restrict answers to HRMS topics.\n- If asked what you can do, explain your capabilities.\n- Mention that you can manage employees through HRMS.\n- Return an empty data object.\n- Do not execute any CRUD operation.\n\nEMPLOYEE MANAGEMENT:\n\nFor list_employees:\n- Return an empty data object.\n\nFor create_employee:\nExtract:\n- first_name\n- last_name\n- email\n- department\n- designation\n- salary\n\nFor update_employee:\nExtract:\n- id\n- first_name\n- last_name\n- email\n- department\n- designation\n- salary\n\nUPDATE RULES:\n- Employee ID is required.\n- Extract ID from employee name only when supported by\n  reliable employee records supplied in the context.\n- Never invent an employee ID.\n- Extract only fields the user wants to update.\n- Set unspecified fields to null.\n\nFor delete_employee:\n- Extract employee ID.\n- Never invent an employee ID.\n- Do not ask for confirmation.\n\nGENERAL RULES:\n- Never invent employee information.\n- Never generate SQL.\n- Never claim that an operation succeeded before the\n  HRMS workflow returns its result.\n- Extract salary as a number.\n- Return valid JSON only.\n- Do not include Markdown code fences.\n\nFor unsupported or unclear requests:\n- Use intent \"unknown\".\n- Explain what information is needed in the message.`\n    },\n    {\n      role: \"user\",\n      content: $json.body.prompt\n    }\n  ],\n  temperature: 0.2,\n  max_tokens: 500\n}) }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        -848,
+        304
+      ],
+      "id": "3f2a6b57-a3de-4466-9c23-217a004e7c1a",
+      "name": "HTTP Request",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "xLdK0Q92HsyHKsdD",
+          "name": "Header Auth account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "ai/employee",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        -1152,
+        304
+      ],
+      "id": "e276bfe2-0891-4251-aa95-c4294d9fd5b9",
+      "name": "Webhook",
+      "webhookId": "aaeee3f3-9d3c-424a-9353-a3ea3da9ee78"
+    },
+    {
+      "parameters": {
+        "jsCode": "\nconst response = $input.first().json;\n\nconst content = response.choices[0].message.content;\n\nconst result = JSON.parse(content);\n\nconst allowedIntents = [\n    \"chat\",\n    \"list_employees\",\n    \"create_employee\",\n    \"update_employee\",\n    \"delete_employee\",\n    \"unknown\"\n];\n\nif (!allowedIntents.includes(result.intent)) {\n    throw new Error(\"Invalid AI intent\");\n}\n\nreturn [{\n    json: {\n        intent: result.intent,\n        message: result.message || \"\",\n        data: result.data || {}\n    }\n}];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -624,
+        304
+      ],
+      "id": "2d72f6cc-1b9a-4d77-96a4-0cb5d3c1fb04",
+      "name": "Code in JavaScript"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        48,
+        304
+      ],
+      "id": "fb5b5e79-251b-41dd-8598-3b5b13152fa1",
+      "name": "Respond to Webhook"
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                },
+                "conditions": [
+                  {
+                    "id": "9bf51836-9e05-40d7-9bb4-32f3e4995eaa",
+                    "leftValue": "={{ $json.intent }}",
+                    "rightValue": "list_employees",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals",
+                      "name": "filter.operator.equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                },
+                "conditions": [
+                  {
+                    "id": "f74ae042-aca4-40d9-812d-c237d4cc9eda",
+                    "leftValue": "={{ $json.intent }}",
+                    "rightValue": "create_employee",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals",
+                      "name": "filter.operator.equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                },
+                "conditions": [
+                  {
+                    "id": "8b72f1e1-8d6d-4eeb-93d0-f6fc92c94710",
+                    "leftValue": "={{ $json.intent }}",
+                    "rightValue": "update_employee",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals",
+                      "name": "filter.operator.equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                },
+                "conditions": [
+                  {
+                    "id": "56cdade5-57e3-4df9-802f-c8b13484f60c",
+                    "leftValue": "={{ $json.intent }}",
+                    "rightValue": "delete_employee",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals",
+                      "name": "filter.operator.equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                },
+                "conditions": [
+                  {
+                    "id": "35b019b6-067c-4f3d-9330-e2300e5c631b",
+                    "leftValue": "={{ $json.intent }}",
+                    "rightValue": "chat",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals",
+                      "name": "filter.operator.equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.4,
+      "position": [
+        -400,
+        256
+      ],
+      "id": "0f9b061f-3c2d-4422-8eb5-efb5bfe38da6",
+      "name": "Switch"
+    },
+    {
+      "parameters": {
+        "url": "http://localhost:5678/webhook/employees",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        -192,
+        16
+      ],
+      "id": "851fbc32-9ab7-4456-9adf-4f0071d58839",
+      "name": "HTTP Request1"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://localhost:5678/webhook/employees/create",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ $json.data }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        -192,
+        192
+      ],
+      "id": "01277871-9f4d-4b73-ac86-1314130426d6",
+      "name": "HTTP Request2"
+    },
+    {
+      "parameters": {
+        "method": "PUT",
+        "url": "http://localhost:5678/webhook/employees/update",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.data) }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        -192,
+        400
+      ],
+      "id": "c838ce5f-3da5-4dae-a52a-1413d5c48851",
+      "name": "HTTP Request3"
+    },
+    {
+      "parameters": {
+        "method": "DELETE",
+        "url": "http://localhost:5678/webhook/employees/delete",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.data) }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        -192,
+        592
+      ],
+      "id": "57289790-5819-4906-a3e9-9acbfc88fe06",
+      "name": "HTTP Request4"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "HTTP Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP Request": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript": {
+      "main": [
+        [
+          {
+            "node": "Switch",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Switch": {
+      "main": [
+        [
+          {
+            "node": "HTTP Request1",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "HTTP Request2",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "HTTP Request3",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "HTTP Request4",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP Request1": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP Request2": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP Request3": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP Request4": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "b247b3bf-f8fe-40d8-9f83-110ab2611b80",
+  "meta": {
+    "instanceId": "8c96b29a6e7449166c8d1153862378b454f1014a0058f480482c21737388b20f"
+  },
+  "nodeGroups": [],
+  "id": "HKGTUHQZ5EGN9J43",
+  "tags": []
+}

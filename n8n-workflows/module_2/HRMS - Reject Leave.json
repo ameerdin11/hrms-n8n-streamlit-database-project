@@ -1,0 +1,254 @@
+{
+  "name": "HRMS - Reject Leave",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "PUT",
+        "path": "leaves/reject",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "e6f1f918-4422-4dfa-9d58-8876196ba641",
+      "name": "Reject Leave Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        -928,
+        176
+      ],
+      "webhookId": "hrms-reject-leave-webhook"
+    },
+    {
+      "parameters": {
+        "jsCode": "const input = $input.first().json;\nconst body = input.body ?? input;\n\nconst leave_id = Number(body.leave_id ?? body.id);\nif (!Number.isInteger(leave_id) || leave_id <= 0) {\n  return [{\n    json: {\n      valid: false,\n      message: \"A valid positive leave_id is required.\"\n    }\n  }];\n}\n\nconst reviewed_by = body.reviewed_by !== undefined && body.reviewed_by !== null && String(body.reviewed_by).trim() !== \"\"\n  ? String(body.reviewed_by).trim()\n  : \"HR Admin\";\n\nconst rejection_reason = body.reason !== undefined && body.reason !== null && String(body.reason).trim() !== \"\"\n  ? String(body.reason).trim()\n  : null;\n\nreturn [{\n  json: {\n    valid: true,\n    leave_id,\n    reviewed_by,\n    rejection_reason\n  }\n}];"
+      },
+      "id": "955a9042-d127-4353-bf18-e8dfdf6c73bb",
+      "name": "Validate Reject Request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -704,
+        176
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-reject-valid",
+              "leftValue": "={{ $json.valid }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "9525a37c-0be3-4dbe-90dc-69156134aadd",
+      "name": "Is Request Valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        -480,
+        176
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const err = $input.first().json;\nreturn [{\n  json: {\n    success: false,\n    message: err.message || \"Invalid leave rejection request.\"\n  }\n}];"
+      },
+      "id": "9cbd516d-f38d-4ffd-96e5-e140aa808879",
+      "name": "Format Validation Error",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -256,
+        336
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH target_leave AS (\n    SELECT\n        id,\n        status\n    FROM leave_requests\n    WHERE id = $1\n),\nupdated_leave AS (\n    UPDATE leave_requests lr\n    SET\n        status = 'rejected',\n        reviewed_by = $2,\n        reviewed_at = NOW(),\n        reason = CASE\n            WHEN $3::text IS NOT NULL AND $3::text <> ''\n            THEN COALESCE(lr.reason || ' | Rejection note: ' || $3::text, $3::text)\n            ELSE lr.reason\n        END\n    FROM target_leave tl\n    WHERE lr.id = tl.id\n      AND tl.status = 'pending'\n    RETURNING\n        lr.id,\n        lr.employee_id,\n        lr.leave_type,\n        lr.start_date,\n        lr.end_date,\n        lr.total_days,\n        lr.reason,\n        lr.status,\n        lr.reviewed_by,\n        lr.reviewed_at,\n        lr.created_at\n)\nSELECT\n    tl.id AS requested_id,\n    tl.status AS previous_status,\n    ul.id AS rejected_id,\n    ul.employee_id,\n    ul.leave_type,\n    ul.start_date,\n    ul.end_date,\n    ul.total_days,\n    ul.reason,\n    ul.status,\n    ul.reviewed_by,\n    ul.reviewed_at\nFROM (SELECT 1) dummy\nLEFT JOIN target_leave tl ON TRUE\nLEFT JOIN updated_leave ul ON TRUE;",
+        "options": {
+          "queryReplacement": "={{ [$json.leave_id, $json.reviewed_by, $json.rejection_reason] }}"
+        }
+      },
+      "id": "820a9b31-790a-4771-b9f4-ad2a32339be6",
+      "name": "Reject Leave Request",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        -256,
+        64
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "rtJiJ04xQRKZlVCs",
+          "name": "Postgres account"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const req = $('Validate Reject Request').first().json;\nconst row = $input.first().json;\n\nif (!row || row.requested_id === null || row.requested_id === undefined) {\n  return [{\n    json: {\n      success: false,\n      message: `Leave request with ID ${req.leave_id} was not found.`\n    }\n  }];\n}\n\nif (row.previous_status !== 'pending') {\n  return [{\n    json: {\n      success: false,\n      message: `Leave request ${req.leave_id} cannot be rejected because its current status is '${row.previous_status}'.`\n    }\n  }];\n}\n\nreturn [{\n  json: {\n    success: true,\n    message: `Leave request ${row.rejected_id} has been rejected without deducting leave balance.`,\n    data: {\n      id: row.rejected_id,\n      employee_id: row.employee_id,\n      leave_type: row.leave_type,\n      start_date: row.start_date,\n      end_date: row.end_date,\n      total_days: row.total_days,\n      reason: row.reason,\n      status: row.status,\n      reviewed_by: row.reviewed_by,\n      reviewed_at: row.reviewed_at\n    }\n  }\n}];"
+      },
+      "id": "19d0e080-e59c-41cd-9651-d2bb0c40367b",
+      "name": "Format Reject Result",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const error = $input.first().json;\nreturn [{\n  json: {\n    success: false,\n    message: \"Database error while rejecting leave request.\",\n    error: error.message || \"Database error\"\n  }\n}];"
+      },
+      "id": "baaf3eaf-8c1a-4b6b-8277-80fe9c3fde86",
+      "name": "Format Database Error",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        0,
+        176
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $input.first().json }}",
+        "options": {}
+      },
+      "id": "4ec606a1-aa98-4024-b06c-e2206d20fd58",
+      "name": "Respond to Webhook",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        256,
+        176
+      ]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Reject Leave Webhook": {
+      "main": [
+        [
+          {
+            "node": "Validate Reject Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Reject Request": {
+      "main": [
+        [
+          {
+            "node": "Is Request Valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Request Valid?": {
+      "main": [
+        [
+          {
+            "node": "Reject Leave Request",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Format Validation Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Validation Error": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Reject Leave Request": {
+      "main": [
+        [
+          {
+            "node": "Format Reject Result",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Format Database Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Reject Result": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Database Error": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "3981dbd2-75d7-4ba2-8e1b-38c06821de49",
+  "meta": {
+    "instanceId": "8c96b29a6e7449166c8d1153862378b454f1014a0058f480482c21737388b20f"
+  },
+  "nodeGroups": [],
+  "id": "LTXT2N4UaSAUvb52",
+  "tags": []
+}

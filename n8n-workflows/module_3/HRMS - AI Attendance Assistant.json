@@ -1,0 +1,636 @@
+{
+  "name": "HRMS - AI Attendance Assistant",
+  "nodes": [
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://localhost:5678/webhook/attendance/check-in",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.data) }}",
+        "options": {}
+      },
+      "id": "f2873e87-9da5-45cc-9c8c-c34493165140",
+      "name": "Call Check-In",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -16,
+        -64
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "ai/attendance",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "32d0d2cb-d3f4-434d-83cb-f7fb08889a9e",
+      "name": "AI Attendance Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        -2384,
+        544
+      ],
+      "webhookId": "hrms-ai-attendance-webhook"
+    },
+    {
+      "parameters": {
+        "jsCode": "const input = $input.first().json;\nconst body = input.body ?? input;\nconst prompt = typeof body.prompt === \"string\" ? body.prompt.trim() : \"\";\n\nif (!prompt) {\n  return [{\n    json: {\n      valid: false,\n      message: \"Please provide a prompt for the AI Attendance Assistant.\"\n    }\n  }];\n}\n\nconst todayIso = new Date().toISOString().slice(0, 10);\nconst currentYear = new Date().getFullYear();\nconst currentMonth = new Date().getMonth() + 1;\n\nreturn [{\n  json: {\n    valid: true,\n    prompt,\n    today: todayIso,\n    current_year: currentYear,\n    current_month: currentMonth\n  }\n}];"
+      },
+      "id": "623d1b53-90a3-4a2b-89f6-7bf134737212",
+      "name": "Prepare AI Prompt",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -2160,
+        544
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-ai-att-valid",
+              "leftValue": "={{ $json.valid }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "0747f4c8-8c51-480f-8393-8a8248b1fe57",
+      "name": "Is Prompt Valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        -1936,
+        544
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const err = $input.first().json;\nreturn [{\n  json: {\n    success: false,\n    message: err.message || \"Prompt is required.\"\n  }\n}];"
+      },
+      "id": "d4fc49e7-7066-425a-8af0-46eed4b9723e",
+      "name": "Format Empty Prompt Error",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -1712,
+        704
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.groq.com/openai/v1/chat/completions",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "groqApi",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ model: \"openai/gpt-oss-120b\", temperature: 0, response_format: { type: \"json_object\" }, messages: [ { role: \"system\", content: \"You are an HR Attendance Assistant intent router. Today is \" + $json.today + \" (year=\" + $json.current_year + \", month=\" + $json.current_month + \"). Return ONLY valid JSON with keys: intent, data, reply. Allowed intents: 'check_in', 'check_out', 'mark_absent', 'monthly_report', 'chat', 'unknown'. For 'check_in': data={ employee_id (int), attendance_date (YYYY-MM-DD or null), check_in_at (ISO string or null), notes (string or null) }. For 'check_out': data={ employee_id (int), attendance_date (YYYY-MM-DD or null), check_out_at (ISO string or null), notes (string or null) }. For 'mark_absent': data={ employee_id (int), attendance_date (YYYY-MM-DD or null), status ('absent'|'half_day'|'on_leave', default 'absent'), notes (string or null) }. For 'monthly_report': data={ year (int), month (int), employee_id (int or null), status ('All'|'present'|'late'|'absent'|'half_day'|'on_leave' or null) }. For 'chat' or 'unknown': data={}, reply=clear helpful string.\" }, { role: \"user\", content: $json.prompt } ] }) }}",
+        "options": {}
+      },
+      "id": "a38090b2-731a-44c5-9a54-5926baa34273",
+      "name": "Groq Attendance LLM",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -1712,
+        432
+      ],
+      "credentials": {
+        "groqApi": {
+          "id": "3YCRk0KkL5wMWjsx",
+          "name": "Groq account"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const prep = $('Prepare AI Prompt').first().json;\nconst rawResp = $input.first().json;\n\nif (rawResp.error) {\n  return [{\n    json: {\n      intent: \"unknown\",\n      data: {},\n      reply: \"Unable to reach Groq AI service right now. Please check your Groq credential.\"\n    }\n  }];\n}\n\nlet content = rawResp.choices?.[0]?.message?.content ?? \"\";\nif (typeof content === \"object\" && content !== null) {\n  content = JSON.stringify(content);\n}\n\nconst cleaned = String(content).replace(/```json|```/gi, \"\").trim();\nlet parsed;\ntry {\n  parsed = JSON.parse(cleaned);\n} catch (e) {\n  return [{\n    json: {\n      intent: \"unknown\",\n      data: {},\n      reply: \"Could not parse AI response into structured JSON. Please try rephrasing your request.\"\n    }\n  }];\n}\n\nconst allowedIntents = new Set([\"check_in\", \"check_out\", \"mark_absent\", \"monthly_report\", \"chat\", \"unknown\"]);\nconst intent = allowedIntents.has(parsed.intent) ? parsed.intent : \"unknown\";\nconst data = parsed.data && typeof parsed.data === \"object\" ? parsed.data : {};\nconst defaultReply = intent === \"chat\"\n  ? \"I can help you check in or check out employees, mark absences, and view monthly attendance reports.\"\n  : \"Please specify a valid employee ID, date, or month for your attendance request.\";\nconst reply = typeof parsed.reply === \"string\" && parsed.reply.trim() ? parsed.reply.trim() : defaultReply;\n\nreturn [{\n  json: {\n    intent,\n    data,\n    reply,\n    prompt: prep.prompt\n  }\n}];"
+      },
+      "id": "c57b9a49-c8ea-457b-aa29-1aea9df546fd",
+      "name": "Parse AI Attendance Intent",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -1488,
+        432
+      ]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "rule-check-in",
+                    "leftValue": "={{ $json.intent }}",
+                    "rightValue": "check_in",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "check_in"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "rule-check-out",
+                    "leftValue": "={{ $json.intent }}",
+                    "rightValue": "check_out",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "check_out"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "rule-mark-absent",
+                    "leftValue": "={{ $json.intent }}",
+                    "rightValue": "mark_absent",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "mark_absent"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "rule-monthly-report",
+                    "leftValue": "={{ $json.intent }}",
+                    "rightValue": "monthly_report",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "monthly_report"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "rule-chat",
+                    "leftValue": "={{ $json.intent }}",
+                    "rightValue": "chat",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "chat"
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "extra"
+        }
+      },
+      "id": "42a67015-a2fa-498c-8768-de9b707bc9b7",
+      "name": "Route Attendance Intent",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        -1264,
+        432
+      ]
+    },
+    {
+      "parameters": {
+        "method": "PUT",
+        "url": "http://localhost:5678/webhook/attendance/check-out",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.data) }}",
+        "options": {}
+      },
+      "id": "833ba39d-e121-49fd-a5c9-fefd27302d3f",
+      "name": "Call Check-Out",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -976,
+        368
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://localhost:5678/webhook/attendance/absent",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.data) }}",
+        "options": {}
+      },
+      "id": "305f9c3a-910d-42ab-81b6-3a7069c65914",
+      "name": "Call Mark Absent",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -976,
+        496
+      ]
+    },
+    {
+      "parameters": {
+        "url": "http://localhost:5678/webhook/attendance/report",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "year",
+              "value": "={{ $json.data.year ?? '' }}"
+            },
+            {
+              "name": "month",
+              "value": "={{ $json.data.month ?? '' }}"
+            },
+            {
+              "name": "employee_id",
+              "value": "={{ $json.data.employee_id ?? '' }}"
+            },
+            {
+              "name": "status",
+              "value": "={{ $json.data.status ?? '' }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "34a54bb0-b868-4ca4-96e5-624a390e0d33",
+      "name": "Call Monthly Report",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -976,
+        624
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const parsed = $('Parse AI Attendance Intent').first().json;\nconst toolResp = $input.first().json;\n\nif (parsed.intent === \"chat\") {\n  return [{\n    json: {\n      success: true,\n      intent: \"chat\",\n      message: parsed.reply,\n      data: null\n    }\n  }];\n}\n\nif (parsed.intent === \"unknown\") {\n  return [{\n    json: {\n      success: false,\n      intent: \"unknown\",\n      message: parsed.reply,\n      data: null\n    }\n  }];\n}\n\nreturn [{\n  json: {\n    success: Boolean(toolResp.success),\n    intent: parsed.intent,\n    message: toolResp.message || parsed.reply || \"Attendance request processed.\",\n    summary: toolResp.summary ?? null,\n    data: toolResp.data ?? null\n  }\n}];"
+      },
+      "id": "bf805d57-f9b4-49b3-8c2f-4817b89b2085",
+      "name": "Normalize AI Response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -704,
+        496
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $input.first().json }}",
+        "options": {}
+      },
+      "id": "b1353b1d-cd99-435c-b9b0-96d5d11dffda",
+      "name": "Respond to Webhook",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        -464,
+        544
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://localhost:5678/webhook/attendance/check-in",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.data) }}",
+        "options": {}
+      },
+      "id": "927049a7-0e77-4852-8e3e-97a0f9251b87",
+      "name": "Call Check-In1",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -976,
+        240
+      ]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Call Check-In": {
+      "main": [
+        []
+      ]
+    },
+    "AI Attendance Webhook": {
+      "main": [
+        [
+          {
+            "node": "Prepare AI Prompt",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare AI Prompt": {
+      "main": [
+        [
+          {
+            "node": "Is Prompt Valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Prompt Valid?": {
+      "main": [
+        [
+          {
+            "node": "Groq Attendance LLM",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Format Empty Prompt Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Empty Prompt Error": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Groq Attendance LLM": {
+      "main": [
+        [
+          {
+            "node": "Parse AI Attendance Intent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse AI Attendance Intent": {
+      "main": [
+        [
+          {
+            "node": "Route Attendance Intent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route Attendance Intent": {
+      "main": [
+        [
+          {
+            "node": "Call Check-In1",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Call Check-Out",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Call Mark Absent",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Call Monthly Report",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Normalize AI Response",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Normalize AI Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Call Check-Out": {
+      "main": [
+        [
+          {
+            "node": "Normalize AI Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Call Mark Absent": {
+      "main": [
+        [
+          {
+            "node": "Normalize AI Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Call Monthly Report": {
+      "main": [
+        [
+          {
+            "node": "Normalize AI Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize AI Response": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Call Check-In1": {
+      "main": [
+        [
+          {
+            "node": "Normalize AI Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "fa539647-bf1e-4542-83c6-f1b1c317240d",
+  "meta": {
+    "instanceId": "8c96b29a6e7449166c8d1153862378b454f1014a0058f480482c21737388b20f"
+  },
+  "nodeGroups": [],
+  "id": "K8Qs0JVppleVv86t",
+  "tags": []
+}

@@ -1,0 +1,506 @@
+{
+  "name": "HRMS - AI Leave Assistant",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "ai/leave",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "88c57fb5-d304-4466-9bc2-090c04aa20f8",
+      "name": "AI Leave Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        -912,
+        304
+      ],
+      "webhookId": "hrms-ai-leave-webhook"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.groq.com/openai/v1/chat/completions",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({\n  model: \"openai/gpt-oss-120b\",\n  messages: [\n    {\n      role: \"system\",\n      content: `You are a helpful AI leave management assistant for SEMI-HRMS.\nAlways return ONLY valid JSON with this structure:\n{\n  \"intent\": \"\",\n  \"message\": \"\",\n  \"data\": {}\n}\n\nSUPPORTED INTENTS:\n- chat\n- apply_leave\n- approve_leave\n- reject_leave\n- leave_balances\n- leave_history\n- unknown\n\nINTENT EXTRACTION RULES:\n1. chat: Greetings, general questions, or help requests. Return data: {}.\n2. apply_leave: Extract employee_id (integer), leave_type (\"annual\" or \"casual\"), start_date (\"YYYY-MM-DD\"), end_date (\"YYYY-MM-DD\"), reason (string).\n3. approve_leave: Extract leave_id (integer) and optional reviewed_by (string).\n4. reject_leave: Extract leave_id (integer), optional reason (string), and optional reviewed_by (string).\n5. leave_balances: Extract optional employee_id (integer), optional year (integer), and optional leave_type (\"annual\" or \"casual\").\n6. leave_history: Extract optional employee_id (integer), optional status (\"pending\", \"approved\", or \"rejected\"), and optional leave_type (\"annual\" or \"casual\").\n7. unknown: When the request is unclear or missing required IDs/dates. Explain what is needed in message.\n\nGENERAL RULES:\n- Never invent IDs, dates, or names.\n- Never include Markdown code fences around JSON.`\n    },\n    {\n      role: \"user\",\n      content: $json.body.prompt\n    }\n  ],\n  temperature: 0.2,\n  max_tokens: 500\n}) }}",
+        "options": {}
+      },
+      "id": "9c46db09-ea2f-43a5-b82d-49ea677c325d",
+      "name": "Groq Leave LLM",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        -688,
+        304
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "xLdK0Q92HsyHKsdD",
+          "name": "Header Auth account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const response = $input.first().json;\nlet content = response.choices[0].message.content.trim();\ncontent = content.replace(/^```(?:json)?\\s*/i, \"\").replace(/\\s*```$/i, \"\").trim();\n\nconst result = JSON.parse(content);\n\nconst allowedIntents = [\n  \"chat\",\n  \"apply_leave\",\n  \"approve_leave\",\n  \"reject_leave\",\n  \"leave_balances\",\n  \"leave_history\",\n  \"unknown\"\n];\n\nif (!allowedIntents.includes(result.intent)) {\n  throw new Error(\"Invalid AI leave intent\");\n}\n\nreturn [{\n  json: {\n    intent: result.intent,\n    message: result.message || \"\",\n    data: result.data || {}\n  }\n}];"
+      },
+      "id": "d7cd9ef0-f18f-4b71-93a3-1999a57ea09f",
+      "name": "Parse AI Leave Intent",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -464,
+        304
+      ]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                },
+                "conditions": [
+                  {
+                    "id": "rule-apply",
+                    "leftValue": "={{ $json.intent }}",
+                    "rightValue": "apply_leave",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals",
+                      "name": "filter.operator.equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                },
+                "conditions": [
+                  {
+                    "id": "rule-approve",
+                    "leftValue": "={{ $json.intent }}",
+                    "rightValue": "approve_leave",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals",
+                      "name": "filter.operator.equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                },
+                "conditions": [
+                  {
+                    "id": "rule-reject",
+                    "leftValue": "={{ $json.intent }}",
+                    "rightValue": "reject_leave",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals",
+                      "name": "filter.operator.equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                },
+                "conditions": [
+                  {
+                    "id": "rule-balances",
+                    "leftValue": "={{ $json.intent }}",
+                    "rightValue": "leave_balances",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals",
+                      "name": "filter.operator.equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                },
+                "conditions": [
+                  {
+                    "id": "rule-history",
+                    "leftValue": "={{ $json.intent }}",
+                    "rightValue": "leave_history",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals",
+                      "name": "filter.operator.equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                },
+                "conditions": [
+                  {
+                    "id": "rule-chat",
+                    "leftValue": "={{ $json.intent }}",
+                    "rightValue": "chat",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals",
+                      "name": "filter.operator.equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "extra"
+        }
+      },
+      "id": "f1c46bf8-c808-4042-a55a-da6c2d6a0163",
+      "name": "Route Leave Intent",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.4,
+      "position": [
+        -240,
+        288
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://localhost:5678/webhook/leaves/apply",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.data) }}",
+        "options": {}
+      },
+      "id": "22cd164d-2827-4a69-8d99-6bf5610bd8c3",
+      "name": "Call Apply Leave",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        0,
+        -32
+      ]
+    },
+    {
+      "parameters": {
+        "method": "PUT",
+        "url": "http://localhost:5678/webhook/leaves/approve",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.data) }}",
+        "options": {}
+      },
+      "id": "8a92f4c6-a62d-4ed9-a37a-421e8a83b77d",
+      "name": "Call Approve Leave",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        0,
+        128
+      ]
+    },
+    {
+      "parameters": {
+        "method": "PUT",
+        "url": "http://localhost:5678/webhook/leaves/reject",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.data) }}",
+        "options": {}
+      },
+      "id": "071df9d4-a95e-4033-a169-1e77739ba9fa",
+      "name": "Call Reject Leave",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        0,
+        272
+      ]
+    },
+    {
+      "parameters": {
+        "url": "http://localhost:5678/webhook-test/leaves/balances",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "employee_id",
+              "value": "={{ $json.data.employee_id ?? '' }}"
+            },
+            {
+              "name": "year",
+              "value": "={{ $json.data.year ?? '' }}"
+            },
+            {
+              "name": "leave_type",
+              "value": "={{ $json.data.leave_type ?? '' }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "6059cefa-aad5-457c-bac7-8c4d827d538d",
+      "name": "Call Leave Balances",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        0,
+        400
+      ]
+    },
+    {
+      "parameters": {
+        "url": "http://localhost:5678/webhook-test/leaves/history",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "employee_id",
+              "value": "={{ $json.data.employee_id ?? '' }}"
+            },
+            {
+              "name": "status",
+              "value": "={{ $json.data.status ?? '' }}"
+            },
+            {
+              "name": "leave_type",
+              "value": "={{ $json.data.leave_type ?? '' }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "7fa6db58-39a7-47c0-9c8f-1dbbd1935c7c",
+      "name": "Call Leave History",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        0,
+        544
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json }}",
+        "options": {}
+      },
+      "id": "be9f38d3-544a-4a09-9439-541a73cf0da6",
+      "name": "Respond to Webhook",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        272,
+        304
+      ]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "AI Leave Webhook": {
+      "main": [
+        [
+          {
+            "node": "Groq Leave LLM",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Groq Leave LLM": {
+      "main": [
+        [
+          {
+            "node": "Parse AI Leave Intent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse AI Leave Intent": {
+      "main": [
+        [
+          {
+            "node": "Route Leave Intent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route Leave Intent": {
+      "main": [
+        [
+          {
+            "node": "Call Apply Leave",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Call Approve Leave",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Call Reject Leave",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Call Leave Balances",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Call Leave History",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Call Apply Leave": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Call Approve Leave": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Call Reject Leave": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Call Leave Balances": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Call Leave History": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "3a2c93e3-a514-4830-a226-a23fa15a2b90",
+  "meta": {
+    "instanceId": "8c96b29a6e7449166c8d1153862378b454f1014a0058f480482c21737388b20f"
+  },
+  "nodeGroups": [],
+  "id": "bkZk0Uc4UJ8dJIxc",
+  "tags": []
+}

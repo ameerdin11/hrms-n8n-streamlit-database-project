@@ -1,0 +1,146 @@
+{
+  "name": "HRMS - Payroll 4 - Payslip Generation",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "payroll/payslip",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "6cd9972c-ac2c-48e5-96d5-81e9d752e778",
+      "name": "Webhook - Get Payslip",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "payroll-get-payslip"
+    },
+    {
+      "parameters": {
+        "jsCode": "const raw = $input.first().json.body ?? $input.first().json.query ?? $input.first().json ?? {};\nconst employee_id = Number(raw.employee_id);\nconst pay_year = Number(raw.pay_year ?? 2026);\nconst pay_month = Number(raw.pay_month ?? 12);\n\nif (!employee_id || !pay_year || !pay_month || pay_month < 1 || pay_month > 12) {\n  throw new Error('Valid employee_id, pay_year, and pay_month (1-12) are required.');\n}\n\nreturn [{ json: { employee_id, pay_year, pay_month } }];"
+      },
+      "id": "d4842932-37e5-41ff-bca3-c4d51590e7e4",
+      "name": "Validate Payslip Input",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT\n    pr.id AS payroll_record_id,\n    pr.employee_id,\n    pr.pay_year,\n    pr.pay_month,\n    pr.basic_salary,\n    COALESCE(es.house_rent_allowance, 0.00) AS house_rent_allowance,\n    COALESCE(es.medical_allowance, 0.00) AS medical_allowance,\n    COALESCE(es.transport_allowance, 0.00) AS transport_allowance,\n    COALESCE(es.other_allowances, 0.00) AS structure_other_allowances,\n    pr.total_allowances,\n    pr.bonus,\n    pr.gross_salary,\n    pr.absent_days,\n    pr.unpaid_leave_days,\n    pr.attendance_deduction,\n    COALESCE(es.provident_fund_deduction, 0.00) AS provident_fund_deduction,\n    pr.other_deductions,\n    COALESCE(es.tax_rate_percent, 0.00) AS tax_rate_percent,\n    pr.tax_amount,\n    (pr.attendance_deduction + pr.other_deductions + pr.tax_amount)::NUMERIC(12,2) AS total_deductions_and_tax,\n    pr.net_salary,\n    pr.payment_status,\n    pr.paid_at,\n    pr.notes,\n    pr.created_at,\n    pr.updated_at\nFROM public.payroll_records pr\nLEFT JOIN public.employee_salaries es\n  ON es.employee_id = pr.employee_id\nWHERE pr.employee_id = $1::INT\n  AND pr.pay_year = $2::INT\n  AND pr.pay_month = $3::INT;",
+        "options": {
+          "queryReplacement": "={{ [$json.employee_id, $json.pay_year, $json.pay_month] }}"
+        }
+      },
+      "id": "8f6644a6-f7c2-4169-b3f1-c6163ad365cd",
+      "name": "PG - Fetch Payslip Details",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        512,
+        0
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "rtJiJ04xQRKZlVCs",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const rows = $input.all().map((i) => i.json);\nconst req = $('Validate Payslip Input').first().json;\nif (!rows.length) {\n  return [{\n    json: {\n      success: false,\n      message: `No payslip found for employee ${req.employee_id} for ${req.pay_month}/${req.pay_year}.`,\n      data: null\n    }\n  }];\n}\nconst r = rows[0];\nreturn [{\n  json: {\n    success: true,\n    message: `Payslip generated for employee ${req.employee_id} (${req.pay_month}/${req.pay_year}).`,\n    data: {\n      payroll_record_id: r.payroll_record_id,\n      employee_id: r.employee_id,\n      pay_period: `${r.pay_year}-${String(r.pay_month).padStart(2, '0')}`,\n      payment_status: r.payment_status,\n      paid_at: r.paid_at,\n      earnings: {\n        basic_salary: Number(r.basic_salary),\n        house_rent_allowance: Number(r.house_rent_allowance),\n        medical_allowance: Number(r.medical_allowance),\n        transport_allowance: Number(r.transport_allowance),\n        other_allowances: Number(r.structure_other_allowances),\n        total_allowances: Number(r.total_allowances),\n        bonus: Number(r.bonus),\n        gross_salary: Number(r.gross_salary)\n      },\n      deductions_and_tax: {\n        absent_days: Number(r.absent_days),\n        unpaid_leave_days: Number(r.unpaid_leave_days),\n        attendance_deduction: Number(r.attendance_deduction),\n        provident_fund_deduction: Number(r.provident_fund_deduction),\n        other_deductions: Number(r.other_deductions),\n        tax_rate_percent: Number(r.tax_rate_percent),\n        tax_amount: Number(r.tax_amount),\n        total_deductions_and_tax: Number(r.total_deductions_and_tax)\n      },\n      net_salary: Number(r.net_salary),\n      notes: r.notes\n    }\n  }\n}];"
+      },
+      "id": "71e7175a-9b72-453b-93af-3cd17991d15f",
+      "name": "Format Payslip Response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        752,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json }}",
+        "options": {}
+      },
+      "id": "ca4cb6e9-f41a-4cbc-b5d3-1e8457f5b2f6",
+      "name": "Respond - Get Payslip",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        992,
+        0
+      ]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Webhook - Get Payslip": {
+      "main": [
+        [
+          {
+            "node": "Validate Payslip Input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Payslip Input": {
+      "main": [
+        [
+          {
+            "node": "PG - Fetch Payslip Details",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "PG - Fetch Payslip Details": {
+      "main": [
+        [
+          {
+            "node": "Format Payslip Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Payslip Response": {
+      "main": [
+        [
+          {
+            "node": "Respond - Get Payslip",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "dd6bd99f-b8e3-47f2-9909-0157c4f2a1da",
+  "meta": {
+    "instanceId": "8c96b29a6e7449166c8d1153862378b454f1014a0058f480482c21737388b20f"
+  },
+  "nodeGroups": [],
+  "id": "YHITImH0GF2FxuCh",
+  "tags": []
+}
